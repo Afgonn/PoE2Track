@@ -1,0 +1,1 @@
+PUBLIC_KEY=bytes.fromhex("09c06989f81baca4689b38317d6d7eac2b319ab3d88b7e139e97b09cea9ffdab")

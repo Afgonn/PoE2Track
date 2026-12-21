@@ -1,0 +1,367 @@
+"""Exercise the actual Qt views with bundled exports and isolated sample files."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QComboBox,QPushButton,QSlider
+from session import APP_DIR, PRESETS, DEMO
+from model import KINDS, GEAR, TREE, SKILL, OK, NEED
+from sources import load
+
+
+def check_tree_edit(w,app,directory):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from catalog import HASH
+    from ru_catalog import PASSIVES
+    assert len(PASSIVES)>1000
+    w.switch(TREE)
+    assert not w.map.editing
+    w.edit_tree.click()
+    app.processEvents()
+    w.grab()
+    assert w.map.editing
+    view=w.map
+    left=Qt.MouseButton.LeftButton
+    none=Qt.MouseButton.NoButton
+    def mouse(t,pt):
+        ev=QMouseEvent(t,pt,QPointF(view.mapToGlobal(pt.toPoint())),left if t!=QEvent.Type.MouseMove else none,
+                       none if t==QEvent.Type.MouseButtonRelease else left,Qt.KeyboardModifier.NoModifier)
+        app.sendEvent(view,ev)
+    def stroke(points):
+        mouse(QEvent.Type.MouseButtonPress,points[0])
+        for pt in points[1:]:mouse(QEvent.Type.MouseMove,pt)
+        mouse(QEvent.Type.MouseButtonRelease,points[-1])
+        app.processEvents()
+        view.grab()
+    pts=[view.pos(HASH[r.entry.key]) for r in w.rows if r.entry.key in HASH and len(view.keys[HASH[r.entry.key]])==1]
+    assert len(pts)>6 and not w.progress.n
+    stroke(pts[:1])
+    assert w.progress.n==1
+    stroke(pts[:1])
+    assert w.progress.n==0
+    stroke(pts[:7])
+    assert w.progress.n>=7 and w.progress.total==len(w.rows)
+    w.map.burst.reset()
+    w.map.arrival.reset()
+    w.progress.fill.reset()
+    w.page_fx.clear()
+    view.focus(w.pick)
+    view.camera.reset()
+    view.move_view(0.)
+    assert w.grab().save(str(directory/"tree-edit.png"))
+    view.fit()
+    w.undo_tree.click()
+    assert w.progress.n==0 and not w.s.marked
+    stroke([QPointF(5,6),QPointF(7,22)])
+    assert not w.s.marked
+    view.fit()
+    view.grab()
+    stroke(pts[:7])
+    taken={r.entry.identity for r in w.rows if r.override==OK}
+    assert len(taken)>=7
+    w.stage.setCurrentIndex(2)
+    app.processEvents()
+    assert not view.editing and w.progress.n==len(taken)==w.s.inherited
+    assert {r.entry.identity for r in w.rows if r.override==OK}==taken
+    first=next(r for r in w.rows if r.override==OK)
+    w.select(first)
+    assert "Акт 2" in w.provenance.text()
+    w.modes[None].click()
+    assert w.progress.n==len(taken)-1
+    w.undo_tree.click()
+    assert w.progress.n==len(taken)==w.s.inherited and "Акт 2" in w.provenance.text()
+    view.focus(w.pick)
+    view.camera.reset()
+    view.move_view(0.)
+    view.burst.reset()
+    view.arrival.reset()
+    w.progress.fill.reset()
+    w.page_fx.clear()
+    app.processEvents()
+    assert w.grab().save(str(directory/"passives-act-3.png"))
+    w.stage.setCurrentIndex(1)
+    w.s.set_many([(r,None) for r in w.rows if r.automatic])
+    w.refresh()
+    assert not w.s.marked
+    assert not view.editing
+    w.switch(SKILL)
+
+
+def run(w,app):
+    report={"builds":{}, "hotkey":w.hot.bound}
+    directory=APP_DIR/"preview"
+    directory.mkdir(parents=True,exist_ok=True)
+    s=w.s
+    w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.resize(1240,805)
+    w.show()
+    app.processEvents()
+    assert not app.windowIcon().isNull()
+    assert s.guide and not s.demo
+    from catalog import tree_for, MOD_INDEX
+    for version,h in (("0_3","43155"),("0_4","39369"),("0_5","")):
+        nodes=tree_for(version)
+        assert any(k.startswith(version+":") for k in nodes)
+        if h:assert nodes[version+":"+h]["name"]
+    assert len(MOD_INDEX)>=200
+    def capture_catalog():
+        dialog=app.activeModalWidget()
+        if dialog:
+            try:report["catalog"]=dialog.grab().save(str(directory/"catalog.png"))
+            finally:dialog.reject()
+    QTimer.singleShot(90,capture_catalog)
+    w.catalog_btn.click()
+    assert report.get("catalog")
+    def capture_updates():
+        dialog=app.activeModalWidget()
+        if dialog:
+            try:report["updates"]=dialog.grab().save(str(directory/"updates.png"))
+            finally:dialog.reject()
+    QTimer.singleShot(90,capture_updates)
+    w.release_btn.click()
+    assert report.get("updates")
+    w.stage.setCurrentIndex(1)
+    app.processEvents()
+    check_tree_edit(w,app,directory)
+    report["passive_transfer"]=True
+    assert any(r.state=="Новое" for r in w.rows)
+    assert w.grab().save(str(directory/"guide.png"))
+    w.status.setCurrentText("Что нового")
+    assert w.rows and all(r.state in ("Новое","Изменено") for r in w.rows)
+    w.status.setCurrentIndex(0)
+    for key,status in [("SkillGemBloodiedBlade",OK),("SupportGemMartialTempo",NEED)]:
+        row=next(r for r in w.rows if r.entry.key==key)
+        w.select(row)
+        w.modes[status].click()
+    w.stage.setCurrentIndex(2)
+    app.processEvents()
+    assert s.inherited==2
+    assert {r.entry.key:r.state for r in w.rows if r.automatic}=={"SkillGemBloodiedBlade":OK,"SupportGemMartialTempo":NEED}
+    w.status.setCurrentText("Вручную")
+    assert len(w.rows)==2
+    w.select(next(r for r in w.rows if r.state==NEED))
+    assert "Акт 2" in w.provenance.text()
+    assert w.grab().save(str(directory/"act-3.png"))
+    w.status.setCurrentIndex(0)
+    w.stage.setCurrentIndex(1)
+    for key in ("SkillGemBloodiedBlade","SupportGemMartialTempo"):
+        w.mark(next(r for r in w.rows if r.entry.key==key),None)
+    assert not s.marked
+    report["gem_transfer"]=True
+    w.stage.setCurrentIndex(0)
+    w.toast.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    for card in (w.tip,w.find_card):
+        card.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.show_result("Item Class: Boots\nRarity: Rare\nSample\nMail Sabatons\n--------\n10% increased Movement Speed")
+    assert "1 из 2" in w.result_body.text()
+    assert w.find_card.isVisible() and w.find_active and w.timeout.isActive()
+    def adjust():
+        dialog=app.activeModalWidget()
+        if dialog:
+            try:
+                dialog.findChild(QSlider,"find_opacity").setValue(61)
+                dialog.findChild(QSlider,"find_seconds").setValue(4)
+                dialog.findChild(QSlider,"find_x").setValue(0)
+                dialog.findChild(QSlider,"find_y").setValue(100)
+                dialog.grab().save(str(directory/"find-options.png"))
+            finally:dialog.reject()
+    QTimer.singleShot(60,adjust)
+    w.check_dialog()
+    assert abs(w.find_card.windowOpacity()-.61)<.01
+    area=w.find_area()
+    assert abs(w.find_card.x()-area.left()-12)<3
+    assert abs(w.find_card.geometry().bottom()-area.bottom()+12)<3
+    report["find_position"]=True
+    w.show_result("Класс предмета: Амулеты\nРедкость: Редкий\nПример\nАлый амулет\n--------\n+7(5-7) ко всем характеристикам")
+    assert w.find_card.title=="Пример" and w.timeout.interval()==4000 and w.timeout.remainingTime()>2500
+    assert w.find_card.windowFlags()&Qt.WindowType.WindowTransparentForInput
+    w.dismiss_result()
+    assert not s.copies and not w.find_card.isVisible() and not w.timeout.isActive()
+    report["immediate_recheck"]=True
+    boots="Item Class: Boots\nRarity: Magic\nOther boots\n--------\n9% increased Movement Speed\n+6% to Lightning Resistance"
+    s.paste_item("Boots1",boots)
+    w.refresh()
+    w.switch(GEAR)
+    item=next(r for r in w.rows if r.entry.key=="Boots1")
+    w.select(item)
+    app.processEvents()
+    assert len(w.board.hit)==len(w.rows)
+    pos=next(rect.center().toPoint() for rect,r in w.board.hit if r is item)
+    w.board.hovered.emit(item,w.board.mapToGlobal(pos))
+    w.reveal_item()
+    assert w.tip.isVisible() and w.tip.grab().save(str(directory/"hover.png"))
+    w.board.hovered.emit(None,None)
+    assert not w.tip.isVisible()
+    report["hover"]=True
+    assert item.rating.good and not w.meter.isHidden() and w.meter.value()==item.rating.score
+    assert "9% → 10%" in w.details.toPlainText()
+    report["boots_score"]=item.rating.score
+    assert w.grab().save(str(directory/"rating.png"))
+    assert w.analysis_button.isVisible()
+    # Synthetic replacement, compared with the equipped pair, never auto-equipped.
+    s.current.level=12
+    better=boots.replace("Other boots","Better boots").replace("9%","12%")
+    w.show_result(better)
+    app.processEvents()
+    assert "Стоит заменить" in w.result_body.text() and (w.find_card.old,w.find_card.new)==(93,100) and w.find_card.lines
+    assert w.find_card.grab().save(str(directory/"upgrade.png"))
+    w.show_result(better.replace("+6% to Lightning Resistance","+30 to maximum Life"))
+    assert "Оставьте надетую" in w.result_body.text()
+    assert s.copies["Boots1"].item=="Other boots"
+    w.dismiss_result()
+    report["compared_equipped"]=True
+    w.stage.setCurrentIndex(1)
+    for n in (1,2,3):
+        w.set_buttons[n-1].click()
+        app.processEvents()
+        assert s.weapon_set==n
+        assert all(not r.entry.key.startswith(("Weapon","Offhand")) or r.entry.key.endswith(str(n)) for r in w.rows)
+        assert any(r.entry.key=="Boots1" for r in w.rows)
+        assert len(w.board.hit)==len(w.rows)
+        if n<3:assert any(r.entry.key=="Weapon"+str(n) for r in w.rows)
+        assert w.grab().save(str(directory/f"set-{n}.png"))
+    report["weapon_sets"]=True
+    w.set_buttons[0].click()
+    w.stage.setCurrentIndex(0)
+    def choose_skill():
+        dialog=app.activeModalWidget()
+        if not dialog:return
+        try:
+            dialog.findChild(QComboBox).setCurrentIndex(1)
+            assert dialog.grab().save(str(directory/"analysis.png"))
+            dialog.findChild(QPushButton).click()
+        finally:
+            if dialog.isVisible():dialog.reject()
+    QTimer.singleShot(60,choose_skill)
+    w.analysis_button.click()
+    assert s.analysis.main==s.analysis.choices[0] and s.scope in s.main_choices
+    s.choose_main("")
+    report["analysis"]=True
+    s.snapshot(DEMO)
+    w.refresh()
+    for path in PRESETS:
+        stages=load(path)
+        assert s.by_link(stages[0].link)
+        seen=0
+        for stage in stages:
+            for e in stage.entries:
+                assert not w.art.icon(e).isNull(), e.key
+                seen+=1
+        report["builds"][path.stem]=[len(stages),seen]
+        # Exercise multiline passives and long gear lists in the bundled executable.
+        for i in range(len(s.goal.data)):
+            s.stage=i
+            s.rebuild()
+            w.hud.refresh(s)
+            for row in s.rows:
+                w.hud.row=row
+                w.hud.page=0
+                w.hud.content()
+                for page in range(w.hud.pages):
+                    w.hud.page=page
+                    w.hud.content()
+                    if row.entry.kind==GEAR:assert len(w.hud.lines)==len(w.hud.bullets)
+                    report["hud_pages"]=report.get("hud_pages",0)+1
+        s.stage=0
+        s.rebuild()
+        w.refresh()
+        for kind,name in zip(KINDS,["skills","gear","tree"]):
+            w.switch(kind)
+            app.processEvents()
+            if kind==GEAR:
+                w.board.pick=next(r for r in w.rows if r.entry.key=="Boots1")
+                w.select(w.board.pick)
+            if kind==TREE:
+                assert len(w.map.keys)>10
+                w.map.zoom(1.3)
+                w.map.fit()
+            app.processEvents()
+            if path.stem=="flash":
+                assert w.grab().save(str(directory/(name+".png")))
+            # Use real inspector controls, including reverting to the original source.
+            old=w.pick
+            for value in (OK,NEED):
+                w.modes[value].click()
+                assert w.pick.state==value and w.pick.automatic.state==old.state
+                assert w.modes[value].isChecked()
+            w.status.setCurrentText("Вручную")
+            assert len(w.rows)==1
+            w.modes[None].click()
+            assert not w.rows and not s.marked
+            w.status.setCurrentIndex(0)
+            assert next(r for r in w.rows if r.requirement==old.requirement).state==old.state
+            report["manual_checks"]=report.get("manual_checks",0)+1
+        w.stage.setCurrentIndex(8)
+        app.processEvents()
+        assert len(w.rows)>100
+        for mode in [1,2,3,0]:
+            w.weapon.setCurrentIndex(mode)
+            assert w.rows
+        w.stage.setCurrentIndex(0)
+        w.switch(SKILL)
+        w.search.setText("клинок")
+        assert w.rows
+        w.search.setText("Bloodied Blade")
+        assert w.rows
+        w.search.clear()
+        w.status.setCurrentIndex(1)
+        assert all(r.state==NEED for r in w.rows)
+        w.status.setCurrentIndex(0)
+    w.hud.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.toggle()
+    app.processEvents()
+    assert w.hud.isVisible() and w.hud.windowFlags()&Qt.WindowType.WindowTransparentForInput
+    assert w.hud.windowFlags()&Qt.WindowType.WindowDoesNotAcceptFocus
+    assert w.hud.grab().save(str(directory/"hud.png"))
+    report["hud_keys"]=sorted(w.hud.available)
+    w.overlay_key(5)
+    assert w.hud.height()==102
+    w.overlay_key(5)
+    w.overlay_key(6)
+    assert w.hud.options["section"]==1
+    w.overlay_key(7)
+    assert w.hud.index==1
+    w.hud.category(0)
+    for kind in KINDS:
+        w.switch(kind)
+        w.pin_card()
+        assert w.hud.row.entry.kind==kind and w.hud.pin==w.pick.requirement
+        assert not w.hud.grab().isNull()
+    w.stage.setCurrentIndex(1)
+    assert not w.hud.pin
+    for zoom in (75,100,150):
+        w.hud.options.update(scale=zoom,x=100,y=100)
+        w.hud.position()
+        assert w.hud.area().contains(w.hud.geometry())
+    report["hud_checks"]=True
+    w.hud.options.update(scale=100,x=1,y=12)
+    w.stage.setCurrentIndex(0)
+    w.toggle()
+    assert not w.hud_keys and not w.hud.isVisible()
+    w.resize(995,640)
+    app.processEvents()
+    assert w.width()<=1000, w.width()
+    with TemporaryDirectory() as tmp:
+        snapshot=Path(tmp)/"test.xml"
+        xml=DEMO.read_text("utf8")
+        snapshot.write_text(xml,"utf8")
+        s.snapshot(snapshot)
+        w.refresh()
+        def checked():
+            return [r.state for r in s.rows if r.entry.key in ("Boots1","SupportGemTireless","projectiles21_")]
+        assert checked()==[NEED]*3
+        updated=(xml.replace('nameSpec="Intimidate"/>','nameSpec="Intimidate"/><Gem gemId="Metadata/Items/Gem/SupportGemTireless"/>')
+                .replace("5% increased Movement Speed","10% increased Movement Speed\n6% increased Rarity of Items found\n+10 to maximum Life\n+5 to Strength\n+9 to Armour\n+6 to Evasion Rating")
+                .replace("59915,2455,48588","59915,2455,48588,13081"))
+        start=time.monotonic()
+        snapshot.write_text(updated,"utf8")
+        while checked()!=[OK]*3 and time.monotonic()-start<4:
+            app.processEvents()
+            time.sleep(.01)
+        assert checked()==[OK]*3
+        report["refresh_ms"]=round((time.monotonic()-start)*1000)
+    w.close()
+    report["ok"]=True
+    (directory/"checks.json").write_text(json.dumps(report,indent=2),"utf8")

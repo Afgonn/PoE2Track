@@ -1,0 +1,66 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from guide import check_find,save_stage,PLAN,NEW,REVISED
+from model import GEAR,SKILL,TREE,EARLY
+from session import Session,PRESETS,DEMO
+from sources import load
+
+class Beginner(unittest.TestCase):
+    def test_planner_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for path in PRESETS:
+                for build in load(path):
+                    dest,created=save_stage(build,folder)
+                    self.assertTrue(created)
+                    self.assertEqual(dest.read_bytes(),build.planner_bytes)
+                    self.assertEqual(load(dest)[0].name,build.name)
+                    self.assertEqual(save_stage(build,folder),(dest,False))
+            dest.write_text("test",encoding="utf8")
+            other,created=save_stage(build,folder)
+            self.assertTrue(created)
+            self.assertNotEqual(dest,other)
+            self.assertEqual(dest.read_text("utf8"),"test")
+
+    def test_browse_and_quick_check(self):
+        s=Session(None)
+        self.assertTrue(s.guide)
+        self.assertTrue(all(r.state==PLAN for r in s.rows))
+        for text in [
+            "Item Class: Boots\nRarity: Rare\nDusk Trail\nMail Sabatons\n--------\n10% increased Movement Speed\n+6% to Lightning Resistance",
+            "Класс предмета: Сапоги\nРедкость: Редкий\nПример\nСапоги\n--------\n10% увеличение скорости передвижения\n+6% к сопротивлению молнии"
+        ]:
+            row,msg=check_find(text,s.rows)
+            self.assertEqual(row.entry.key,"Boots1")
+            self.assertIn("2 из 2",msg)
+        row,msg=check_find("Класс предмета: Камни поддержки\nРедкость: Камень\nБыстрые атаки I\n--------",s.rows)
+        self.assertEqual(row.entry.parent,"SkillGemBloodiedBlade")
+        self.assertIn("Окровавленный клинок",msg)
+        self.assertFalse(s.current.known)
+        self.assertFalse(s.copies)
+        for raw in ["","привет","Rarity: Rare\nOnly a name"]:
+            self.assertRaises(ValueError,check_find,raw,s.rows)
+
+    def test_log_and_stage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cfg=Path(folder)/"state.json"
+            log=Path(folder)/"Client.txt"
+            s=Session(cfg)
+            self.assertTrue(s.first_run)
+            log.write_text("2026/12/19 14:31:27 101 0 [INFO Client 1] : Sample (Дуэлянт) достигает 12 уровня\n","utf8")
+            s.select_build(list(PRESETS)[1])
+            s.connect(log,"Sample")
+            self.assertEqual(s.current.level,12)
+            self.assertTrue(any(r.state==EARLY for r in s.rows))
+            self.assertTrue(s.guide)
+            s.stage=1
+            s.change()
+            s=Session(cfg)
+            self.assertEqual(s.stage,1)
+            self.assertFalse(s.first_run)
+            self.assertTrue(s.guide)
+            self.assertTrue(any(r.state==NEW for r in s.rows))
+            self.assertTrue(any(r.state==REVISED for r in s.rows))
+            self.assertEqual(s.current.level,12)
+            self.assertFalse(s.hero)

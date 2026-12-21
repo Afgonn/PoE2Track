@@ -1,0 +1,37 @@
+<PathOfBuilding2>
+  <Build level="12" className="Duelist"/>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true">
+        <Gem gemId="Metadata/Items/Gems/SkillGemBloodiedBlade" nameSpec="Bloodied Blade"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemRage" nameSpec="Rage I"/>
+      </Skill>
+      <Skill>
+        <Gem gemId="Metadata/Items/Gems/SkillGemIntimidate" nameSpec="Intimidate"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Dusk Trail
+Mail Sabatons
+Item Level: 12
++6% to Lightning Resistance
+5% increased Movement Speed
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Iron Greatsword
+40% increased Physical Damage
+5% increased Attack Speed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Boots" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Tree activeSpec="1">
+    <Spec nodes="59915,2455,48588"/>
+  </Tree>
+</PathOfBuilding2>

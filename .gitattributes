@@ -1,0 +1,12 @@
+* text=auto
+*.py text eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.md text eol=lf
+*.zip binary
+*.gz binary
+*.bin binary
+*.webp binary
+*.png binary
+*.ico binary
+data/** -text
