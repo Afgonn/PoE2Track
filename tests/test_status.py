@@ -14,6 +14,7 @@ class StatusTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path=Path(temp.name)/"local.json"
         self.s=Session(self.path)
+        self.s.select_build(FLASH)
 
     def test_scanner_keeps_manual_status_and_auto_uses_latest(self):
         s=self.s

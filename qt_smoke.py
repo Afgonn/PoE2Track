@@ -100,6 +100,19 @@ def run(w,app):
     app.processEvents()
     assert not app.windowIcon().isNull()
     assert s.guide and not s.demo
+    assert s.empty and not s.rows and w.landing.isVisible() and not w.dashboard.isVisible()
+    assert w.grab().save(str(directory/"start.png"))
+    w.toggle_editor()
+    assert not w.editor.isVisible()
+    from PySide6.QtWidgets import QFileDialog
+    original=QFileDialog.getOpenFileName
+    try:
+        QFileDialog.getOpenFileName=lambda *args:(str(next(iter(PRESETS))),"")
+        w.file_btn.click()
+    finally:
+        QFileDialog.getOpenFileName=original
+    assert w.dashboard.isVisible() and not w.landing.isVisible()
+    report["empty_start"]=True
     from catalog import tree_for, MOD_INDEX
     for version,h in (("0_3","43155"),("0_4","39369"),("0_5","")):
         nodes=tree_for(version)
@@ -180,6 +193,16 @@ def run(w,app):
     w.dismiss_result()
     assert not s.copies and not w.find_card.isVisible() and not w.timeout.isActive()
     report["immediate_recheck"]=True
+    def check_preview():
+        dialog=app.activeModalWidget()
+        if dialog:
+            try:
+                next(b for b in dialog.findChildren(QPushButton) if b.text()=="Показать пример").click()
+                report["find_preview"]=w.find_card.isVisible() and w.result_title.text()=="Предпросмотр"
+            finally:dialog.reject()
+    QTimer.singleShot(60,check_preview)
+    w.check_dialog()
+    assert report.get("find_preview") and not s.copies
     boots="Item Class: Boots\nRarity: Magic\nOther boots\n--------\n9% increased Movement Speed\n+6% to Lightning Resistance"
     s.paste_item("Boots1",boots)
     w.refresh()
@@ -335,6 +358,24 @@ def run(w,app):
         w.hud.options.update(scale=zoom,x=100,y=100)
         w.hud.position()
         assert w.hud.area().contains(w.hud.geometry())
+    editor=w.editor
+    editor.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.toggle_editor()
+    assert editor.isVisible() and not w.hud.isVisible()
+    assert not editor.windowFlags()&Qt.WindowType.WindowTransparentForInput
+    assert editor.windowFlags()&Qt.WindowType.WindowDoesNotAcceptFocus
+    for kind in KINDS:
+        editor.tabs[kind].click()
+        app.processEvents()
+        assert editor.rows and w.hud.area().contains(editor.geometry())
+        req=editor.rows[editor.items.currentRow()].requirement
+        for value in (NEED,OK,None):
+            editor.buttons[value].click()
+            assert next(r for r in s.rows if r.requirement==req).override==value
+        if kind==SKILL:assert editor.grab().save(str(directory/"editor.png"))
+    w.toggle_editor()
+    assert not editor.isVisible() and w.hud.isVisible()
+    report["editor"]=True
     report["hud_checks"]=True
     w.hud.options.update(scale=100,x=1,y=12)
     w.stage.setCurrentIndex(0)

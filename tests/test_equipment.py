@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from equipment import evaluate
 from build_profile import profile
-from session import Session,PRESETS
+from session import FLASH, Session,PRESETS
 from model import GEAR,Entry,OK,NEED,FIT,UNKNOWN,EARLY,Source
 from sources import load,pob_item
 from guide import check_find
@@ -20,6 +20,7 @@ BOOTS="""Класс предмета: Сапоги
 class EquipmentTest(unittest.TestCase):
     def setUp(self):
         self.s=Session(None)
+        self.s.select_build(FLASH)
         self.s.stage=1
         self.s.log=SimpleNamespace(level=(18,Source("Тест","12:00")))
         self.s.rebuild()

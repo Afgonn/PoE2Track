@@ -7,16 +7,17 @@
 репозитория упакуйте его в MSI для той же версии.
 
 ```powershell
-.\.venv\Scripts\python.exe -B tools\installer.py 0.11.0
+.\.venv\Scripts\python.exe -B tools\installer.py 0.12.0
 ```
 
-Источник — только `dist\0.11.0\PoE2Track-Windows-x64.zip`. Установщик
-`PoE2Track-Setup-0.11.0-x64.msi` и контрольная сумма `.msi.sha256`
+Источник — только `dist\0.12.0\PoE2Track-Windows-x64.zip`. Установщик
+`PoE2Track-Setup-0.12.0-x64.msi` и контрольная сумма `.msi.sha256`
 появятся рядом. Для тестовой сборки добавьте `--test`, тогда все выходные
 файлы попадут в `build\installer-test`.
 
-Для распространения достаточно одного MSI. Пакет не подписан. Ярлык в меню
-«Пуск» запускает программу из `%LOCALAPPDATA%\Programs\PoE2Track`.
+Для распространения достаточно одного MSI. Пакет не подписан. По умолчанию выбран путь
+`%LOCALAPPDATA%\Programs\PoE2Track`. Папку можно изменить в мастере.
+Ярлыки в меню «Пуск» и на рабочем столе выбираются независимо.
 Установка доступна текущему пользователю. Маркер `installed.flag` рядом с
 программой переключает её на отдельное хранение личных данных.
 
@@ -30,7 +31,7 @@
 Укажите уже собранную тестовую версию в переменной `$version`.
 
 ```powershell
-$version = '0.11.0'
+$version = '0.12.0'
 $d = (Resolve-Path .\build\installer-test).Path
 $m = Join-Path $d "PoE2Track-Setup-$version-x64.msi"
 $out = Join-Path $d ("extract-" + [guid]::NewGuid().ToString("N"))

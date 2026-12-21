@@ -5,7 +5,7 @@ import unittest
 from build_profile import profile, priority, stat
 from model import GEAR, Entry, Source, compare, Snapshot
 from equipment import evaluate
-from session import Session
+from session import FLASH, Session
 from sources import planner, pob
 from guide import check_find
 
@@ -94,6 +94,7 @@ class ProfileTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path=Path(folder)/"local.json"
             s=Session(path)
+            s.select_build(FLASH)
             skill=s.analysis.choices[0]
             s.choose_main(skill)
             restored=Session(path)

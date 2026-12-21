@@ -18,6 +18,7 @@ from PySide6.QtGui import QIcon, QDesktopServices, QShortcut, QKeySequence, QCol
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QFrame,QPushButton,QLineEdit,QComboBox,
     QVBoxLayout,QHBoxLayout,QScrollArea,QStackedWidget,QTextBrowser,QFileDialog,QInputDialog,
     QDialog,QMessageBox,QListWidget,QListWidgetItem,QSizePolicy,QStyleFactory,QMenu,QSlider,QProgressBar,QCheckBox)
+from companion import title as target_title, caption as target_caption, status as target_status
 from companion import settings as hud_settings, Hud,SECTIONS,LIMITS,DEFAULTS,plain_stat
 from catalog import ROOT, HASH, SLOTS, label, in_set, HAND_SETS
 from model import SKILL,GEAR,TREE,KINDS,OK,NEED,EXTRA,EARLY,UNKNOWN,ABSENT,FIT
@@ -152,6 +153,103 @@ class Hotkey(QAbstractNativeEventFilter):
             self.bound=False
 
 
+class ProgressOverlay(QFrame):
+    """Only this tool window accepts mouse input. Never activate the main window."""
+    def __init__(self,owner):
+        f=Qt.WindowType
+        super().__init__(None,f.Tool|f.WindowStaysOnTopHint|f.FramelessWindowHint|f.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setObjectName("hud")
+        self.owner=owner
+        self.rows=[]
+        self.kind=SKILL
+        box=layout(self,pad=14,gap=9)
+        head=layout(h=True)
+        box.addLayout(head)
+        head.addWidget(text("ПРОГРЕСС ЭТАПА",13,GOLD,True),1)
+        head.addWidget(button("Свернуть  ×",owner.toggle_editor,"flat"))
+        self.stage=text("",15,WHITE,True)
+        box.addWidget(self.stage)
+        self.tabs={}
+        tabs=layout(h=True)
+        box.addLayout(tabs)
+        for k in KINDS:
+            b=button(k,lambda k=k:self.fill(k),"mode")
+            b.setCheckable(True)
+            tabs.addWidget(b,1)
+            self.tabs[k]=b
+        self.items=QListWidget()
+        self.items.setIconSize(QSize(30,30))
+        self.items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.items.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.items.setStyleSheet("QListWidget::item:selected {background:#53222b;border:1px solid #b5734c;}")
+        box.addWidget(self.items,1)
+        self.detail=text("",13,GOLD,False,True)
+        self.detail.setFixedHeight(45)
+        box.addWidget(self.detail)
+        bar=layout(h=True)
+        box.addLayout(bar)
+        self.buttons={}
+        for value,label,style in [(OK,"✓  Есть","ok"),(NEED,"+  Нужно","need"),(None,"Авто","auto")]:
+            b=button(label,lambda v=value:self.change(v),"mode")
+            b.setProperty("choice",style)
+            b.setCheckable(True)
+            b.setMinimumHeight(36)
+            bar.addWidget(b,1)
+            self.buttons[value]=b
+        self.hint=text("",12,GRAY)
+        box.addWidget(self.hint)
+        self.items.currentRowChanged.connect(self.selected)
+
+    def fill(self,kind,focus=None):
+        s=self.owner.s
+        hud=self.owner.hud
+        area=hud.area()
+        opts=hud.options
+        scale=opts["scale"]/100
+        self.setFixedSize(min(area.width()-16,max(380,round(420*scale))),
+                          min(area.height()-16,max(370,round(500*scale))))
+        self.move(area.x()+8+round((area.width()-self.width()-16)*opts["x"]/100),
+                  area.y()+8+round((area.height()-self.height()-16)*opts["y"]/100))
+        self.setWindowOpacity(max(0.8,opts["opacity"]/100))
+        self.hint.setText("Ctrl+Alt+F10   ·   Свернуть и вернуться к игре" if self.owner.edit_hot.bound else "Ctrl+Alt+F10 занято   ·   Нажмите «Свернуть»")
+        old=self.items.currentRow()
+        scroll=self.items.verticalScrollBar().value()
+        keep=focus is None and self.kind==kind and 0<=old<len(self.rows)
+        if keep:focus=self.rows[old].requirement
+        self.kind=kind
+        for k,b in self.tabs.items():b.setChecked(k==kind)
+        self.rows=[r for r in s.rows if r.entry.kind==kind and not r.outside
+                   and (kind!=GEAR or in_set(r.entry.key,s.weapon_set))]
+        done=sum(r.state in (OK,FIT) for r in self.rows)
+        self.stage.setText(f"{done} / {len(self.rows)}    ·    "+self.stage.fontMetrics().elidedText(s.stage_label(s.stage),Qt.TextElideMode.ElideRight,self.width()-150))
+        index=0
+        with QSignalBlocker(self.items):
+            self.items.clear()
+            for i,r in enumerate(self.rows):
+                if r.requirement==focus:index=i
+                name=target_title(r)
+                item=QListWidgetItem(QIcon(self.owner.art.icon(r.entry)),SYMBOL[r.state]+"  "+target_status(r)+"   ·   "+name+"\n"+target_caption(r))
+                item.setForeground(QColor(COLORS.get(r.state,WHITE)))
+                item.setToolTip(name+"   ·   "+r.entry.context)
+                self.items.addItem(item)
+            self.items.setCurrentRow(index)
+        if keep:self.items.verticalScrollBar().setValue(scroll)
+        elif self.items.currentItem():self.items.scrollToItem(self.items.currentItem())
+        self.selected(self.items.currentRow())
+
+    def selected(self,i):
+        row=self.rows[i] if 0<=i<len(self.rows) else None
+        self.detail.setText((target_title(row)+"  ·  "+target_status(row)+"\n"+target_caption(row)) if row else "В этом разделе пока нет целей")
+        for value,b in self.buttons.items():
+            b.setEnabled(bool(row))
+            b.setChecked(bool(row and row.override==value))
+
+    def change(self,value):
+        i=self.items.currentRow()
+        if 0<=i<len(self.rows):self.owner.mark(self.rows[i],value)
+
+
 class Window(QWidget):
     def __init__(self,state):
         super().__init__()
@@ -179,6 +277,9 @@ class Window(QWidget):
         self.hud=Hud(self.art,self.s.hud_options)
         self.hud_keys=[]
         self.hot=Hotkey(self.toggle)
+        self.edit_hot=Hotkey(self.toggle_editor,289,0x79)
+        self.editor=ProgressOverlay(self)
+        self.restore_hud=False
         self.quick_hot=Hotkey(self.quick_check,288,0x78) if self.s.quick else None
         self.toast=QFrame(None,Qt.WindowType.Tool|Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowDoesNotAcceptFocus|Qt.WindowType.WindowTransparentForInput)
         self.toast.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -265,7 +366,7 @@ class Window(QWidget):
         top.addWidget(self.export_btn)
         self.toggle_btn=button("Оверлей",self.toggle)
         self.toggle_btn.setCheckable(True)
-        self.toggle_btn.setToolTip("Показать или скрыть   ·   Ctrl+Alt+F8")
+        self.toggle_btn.setToolTip("Показать или скрыть   ·   Ctrl+Alt+F8\nОтметить прогресс   ·   Ctrl+Alt+F10")
         if not self.hot.bound:
             self.toggle_btn.setToolTip("Глобальная клавиша занята. Используйте кнопку.")
         top.addWidget(self.toggle_btn)
@@ -275,6 +376,13 @@ class Window(QWidget):
         settings_btn.setFixedSize(35,35)
         settings_btn.setStyleSheet("font-size:20px;padding:0;")
         top.addWidget(settings_btn)
+        self.dashboard=QWidget()
+        self.landing=QWidget()
+        root.addWidget(self.landing,1)
+        root.addWidget(self.dashboard,1)
+        self.welcome_ui()
+        footer=root
+        root=layout(self.dashboard,pad=0,gap=12)
         head=layout(h=True,gap=12)
         root.addLayout(head)
         hero,profile=panel(True,13,14)
@@ -460,7 +568,7 @@ class Window(QWidget):
         right.addWidget(self.provenance)
         self.provenance.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         bottom=layout(h=True,gap=5)
-        root.addLayout(bottom)
+        footer.addLayout(bottom)
         self.tally=text("",13,GRAY)
         bottom.addWidget(self.tally,1)
         self.release_btn=button("",self.release_dialog,"flat")
@@ -470,8 +578,54 @@ class Window(QWidget):
         bottom.addWidget(button("Журнал игры",self.events,"flat"))
         bottom.addWidget(button("Как пользоваться",self.help,"flat"))
 
+    def welcome_ui(self):
+        page=layout(self.landing)
+        page.addStretch()
+        card,box=panel(pad=32,gap=14)
+        card.setFixedWidth(620)
+        page.addWidget(card,0,Qt.AlignmentFlag.AlignCenter)
+        logo=QLabel()
+        icon_into(logo,QApplication.windowIcon().pixmap(192,192),88)
+        box.addWidget(logo,0,Qt.AlignmentFlag.AlignCenter)
+        box.addSpacing(9)
+        title=text("С какого билда начнём?")
+        title.setStyleSheet("font: bold 26px Georgia;color:#efc888;")
+        title.setMinimumHeight(40)
+        box.addWidget(title,0,Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(text("Загрузите план прокачки, затем выберите этап. Можно сразу отмечать камни, экипировку и пассивки без подключения аккаунта.",15,WHITE,False,True))
+        actions=layout(h=True,gap=12)
+        box.addLayout(actions)
+        self.file_btn=button("Открыть файл",self.open_build_file,"primary")
+        self.site_btn=button("По ссылке Mobalytics",self.import_build)
+        for btn in (self.file_btn,self.site_btn):
+            btn.setMinimumHeight(44)
+            actions.addWidget(btn,1)
+        box.addWidget(text("Файлы .build, ZIP и PoB2  ·  Для нового гайда понадобится экспорт с сайта.",13,GRAY,False,True))
+        self.start_error=text("",13,GOLD,False,True)
+        box.addWidget(self.start_error)
+        box.addWidget(button("Перенести вещи и настройки из local.json…",self.migrate,"flat"))
+        page.addStretch()
+
+    def open_build_file(self):
+        try:
+            if self.pick_build(self):
+                self.refresh()
+        except Exception as exc:
+            QMessageBox.warning(self,"Проверьте файл",str(exc)[:350])
+
+    def pick_build(self,parent,link=""):
+        path=QFileDialog.getOpenFileName(parent,"Выберите билд",str(Path.home()/"Downloads"),"Экспорт (*.build *.zip *.xml *.pob *.txt)")[0]
+        if not path:return False
+        self.s.select_build(path,link)
+        return True
+
     def refresh(self):
         s=self.s
+        self.dashboard.setVisible(not s.empty)
+        self.landing.setVisible(s.empty)
+        self.toggle_btn.setEnabled(not s.empty)
+        self.start_error.setText(s.initial_error or s.problem)
+        self.start_error.setVisible(bool(self.start_error.text()))
         self.export_btn.setVisible(bool(s.build.planner_bytes))
         self.profile_title.setText("МОЙ ПЕРСОНАЖ    /    УРОВЕНЬ" if not s.guide or s.name else "ПРОКАЧКА")
         self.side_heading.setText("СТАТУС   /   ПКМ")
@@ -506,6 +660,7 @@ class Window(QWidget):
         self.notice.setToolTip(note)
         self.notice.setVisible(bool(note))
         self.hud.refresh(s)
+        if self.editor.isVisible():self.editor.fill(self.editor.kind)
         self.filter()
 
     def update_header(self):
@@ -940,6 +1095,7 @@ class Window(QWidget):
     def pin_card(self):
         if not self.pick:return
         self.hud.focus(None if self.hud.pin==self.pick.requirement else self.pick)
+        if self.editor.isVisible():self.toggle_editor()
         if not self.hud.isVisible():self.toggle()
         self.pin_label()
 
@@ -963,11 +1119,29 @@ class Window(QWidget):
         self.pin_label()
         if n!=7:self.store_overlay()
 
+    def toggle_editor(self):
+        if self.editor.isVisible():
+            self.editor.hide()
+            self.hud.setVisible(self.restore_hud)
+            self.toggle_btn.setChecked(self.restore_hud)
+            return
+        if self.s.empty or QApplication.activeModalWidget():return
+        self.restore_hud=self.hud.isVisible()
+        row=self.hud.row if self.restore_hud else self.pick
+        self.hud.hide()
+        self.editor.fill(row.entry.kind if row else self.kind,row.requirement if row else None)
+        self.editor.show()
+        if self.editor.items.currentItem():self.editor.items.scrollToItem(self.editor.items.currentItem())
+        self.toggle_btn.setChecked(True)
+
     def toggle(self):
-        show=not self.hud.isVisible()
+        if self.s.empty:return
+        show=not self.hud.isVisible() and not self.editor.isVisible()
+        self.editor.hide()
         if show:
             self.hud_keys=[Hotkey(lambda i=i:self.overlay_key(i),300+i,0x6f+i) for i in (5,6,7)]
             self.hud.available={i for i,k in zip((5,6,7,8),[*self.hud_keys,self.hot]) if k.bound}
+            if self.edit_hot.bound:self.hud.available.add(10)
             self.hud.refresh(self.s)
         else:
             for key in self.hud_keys:key.close()
@@ -1164,6 +1338,7 @@ class Window(QWidget):
         d.exec()
 
     def overlay_options(self):
+        if self.editor.isVisible():self.toggle_editor()
         d,box=self.dialog("Оверлей")
         h=self.hud
         shown=h.isVisible()
@@ -1210,7 +1385,10 @@ class Window(QWidget):
         motion.setChecked(self.s.animations)
         box.addWidget(motion)
         box.addWidget(text("Ctrl+Alt   /   F5 вид     F6 раздел     F7 далее     F8 скрыть",14,MINT,True,True))
-        busy=[f"F{i}" for i in (5,6,7,8) if i not in h.available]
+        edit=button("Отметить прогресс   ·   Ctrl+Alt+F10",lambda:(d.accept(),QTimer.singleShot(0,self.toggle_editor)))
+        edit.setEnabled(not self.s.empty)
+        box.addWidget(edit)
+        busy=[f"F{i}" for i in (5,6,7,8,10) if not self.s.empty and i not in h.available]
         if busy:box.addWidget(text("Сочетания заняты • "+", ".join(busy),13,GOLD))
         box.addWidget(text("«В оверлей» закрепляет выбранную цель. Следующая цель или смена раздела снимет закрепление. Прогресс считает подтверждённые совпадения.",13,GRAY,False,True))
         actions=layout(h=True)
@@ -1236,6 +1414,8 @@ class Window(QWidget):
     def closeEvent(self,event):
         for key in self.hud_keys:key.close()
         self.hot.close()
+        self.edit_hot.close()
+        self.editor.close()
         if self.quick_hot:
             self.quick_hot.close()
         self.cancel_hover()
@@ -1264,13 +1444,29 @@ class Window(QWidget):
         except Exception as exc:
             QMessageBox.warning(d,"Проверьте источник",str(exc)[:350])
 
-    def sources(self,welcome=False):
-        d,box=self.dialog("Выберите план прокачки" if welcome else "Мой персонаж")
+    def migrate(self):
+        filename=QFileDialog.getOpenFileName(self,"Выберите свой local.json в папке старой версии","","local.json (local.json)")[0]
+        if not filename:return
+        try:
+            restored=Session(Path(filename))
+            if restored.initial_error:raise ValueError(restored.initial_error)
+            restored.config=self.s.config
+            restored.save()
+        except (ValueError,OSError) as exc:
+            QMessageBox.warning(self,"Проверьте настройки",str(exc)[:350])
+            return
+        self.s=restored
+        self.hud.options=hud_settings(restored.hud_options)
+        self.set_motion(restored.animations)
+        if restored.quick and not self.quick_hot:self.quick_hot=Hotkey(self.quick_check,288,0x78)
+        if not restored.quick and self.quick_hot:
+            self.quick_hot.close()
+            self.quick_hot=None
+        self.refresh()
+
+    def sources(self):
+        d,box=self.dialog("Мой персонаж")
         s=self.s
-        if welcome:
-            box.addWidget(text("Выберите билд. Акт можно сменить в любой момент.",14,MINT,True))
-            choice=combo(list(PRESETS.values()))
-            box.addWidget(choice)
         box.addWidget(text("Отслеживать уровень героя",15,MINT,True))
         box.addWidget(text("Введите имя персонажа, как в игре. Программа ищет сообщения о повышении уровня в местном журнале игры. Если записи ещё нет, уровень появится после повышения. Имя и путь сохраняются только на этом ПК.",13,GRAY,False,True))
         name=QLineEdit(s.name)
@@ -1280,14 +1476,12 @@ class Window(QWidget):
         def start(log=None):
             if log and not name.text().strip() and not (s.log and not s.name):
                 raise ValueError("Введите имя персонажа для отслеживания уровня или откройте только план.")
-            if welcome:
-                s.select_build(list(PRESETS)[choice.currentIndex()])
             s.connect(log,name.text().strip())
         if path and path.is_file():
             hint=text("Журнал игры найден. При подключении читаются уровень, сцена и выдача очков.",12,MINT,False,True)
             hint.setToolTip(str(path))
             box.addWidget(hint)
-            box.addWidget(button("Подключить и начать" if welcome else "Отслеживать уровень",lambda:self.execute(d,lambda:start(path)),"primary"))
+            box.addWidget(button("Отслеживать уровень",lambda:self.execute(d,lambda:start(path)),"primary"))
         else:
             box.addWidget(text("Журнал не найден. Можно выбрать logs / Client.txt из папки игры или пользоваться планом без него.",13,GOLD,False,True))
         def select_log():
@@ -1299,22 +1493,7 @@ class Window(QWidget):
         bar.addWidget(button("Указать журнал вручную…",select_log))
         if s.log:
             bar.addWidget(button("Отключить журнал",lambda:self.execute(d,lambda:s.connect(None,""))))
-        if welcome:
-            box.addWidget(button("Открыть только план, без подключения",lambda:self.execute(d,start)))
-            def migrate():
-                filename=QFileDialog.getOpenFileName(d,"Выберите свой local.json в папке старой версии","","local.json (local.json)")[0]
-                if not filename:return False
-                restored=Session(Path(filename))
-                if restored.initial_error:raise ValueError(restored.initial_error)
-                restored.config=s.config
-                restored.save()
-                self.s=restored
-                self.hud.options=hud_settings(restored.hud_options)
-                self.set_motion(restored.animations)
-                if restored.quick and not self.quick_hot:self.quick_hot=Hotkey(self.quick_check,288,0x78)
-            box.addWidget(button("Перенести вещи и настройки из local.json…",lambda:self.execute(d,migrate),"flat"))
-        else:
-            box.addWidget(button("Дополнительные источники и демо",lambda:(d.accept(),self.advanced()),"flat"))
+        box.addWidget(button("Дополнительные источники и демо",lambda:(d.accept(),self.advanced()),"flat"))
         d.exec()
 
     def advanced(self):
@@ -1355,10 +1534,6 @@ class Window(QWidget):
 
     def import_build(self):
         d,box=self.dialog("Импорт билда")
-        box.addWidget(text("Сохранённые гайды   ·   по 9 этапов",14,MINT,True))
-        for p,title in PRESETS.items():
-            box.addWidget(button(title+("    /    FGKorbyn21" if p==next(iter(PRESETS)) else "    /    p4wnyhof"),lambda p=p:self.execute(d,lambda:self.s.select_build(p))))
-        box.addSpacing(6)
         box.addWidget(text("Публичная ссылка Mobalytics",14,MINT,True))
         field=QLineEdit()
         field.setPlaceholderText("https://mobalytics.gg/poe-2/builds/…")
@@ -1375,10 +1550,7 @@ class Window(QWidget):
             link=field.text().strip() if linked else ""
             if linked:
                 link_key(link)
-            p=QFileDialog.getOpenFileName(d,"Выберите билд",str(Path.home()/"Downloads"),"Экспорт (*.build *.zip *.xml *.pob *.txt)")[0]
-            if not p:
-                return False
-            self.s.select_build(p,link)
+            return self.pick_build(d,link)
         row=layout(h=True)
         box.addLayout(row)
         row.addWidget(button("Открыть",lambda:self.execute(d,open_link),"primary"))
@@ -1444,6 +1616,7 @@ class Window(QWidget):
         else:self.check_dialog()
 
     def quick_check(self):
+        if self.s.empty:return
         dialog=QApplication.activeModalWidget()
         if dialog and dialog.objectName()!="findDialog":return
         self.show_result(QApplication.clipboard().text())
@@ -1583,6 +1756,7 @@ class Window(QWidget):
             nonlocal previewing
             previewing=True
             sample=Session(None)
+            sample.select_build(next(iter(PRESETS)))
             boots="Item Class: Boots\nRarity: Magic\nБотинки\n--------\n9% increased Movement Speed\n+6% to Lightning Resistance"
             sample.paste_item("Boots1",boots)
             sample.current.level=12
@@ -1708,7 +1882,7 @@ class Window(QWidget):
             ("3    Сравните находку","Сохраните надетую вещь в её слоте. Скопируйте находку через Ctrl+C и нажмите «Проверить находку» или Ctrl+Alt+F9."),
             ("4    Отмечайте прогресс","ПКМ по камню, вещи или узлу → «Есть» или «Нужно». Камни сохраняют статус в следующих актах при том же ранге и навыке. «Авто» снимает отметку с текущего этапа и дальше. Отметки вещей действуют на одном этапе."),
             ("5    Отметьте пассивки","Нажмите «Отмечать» и проведите по ветке с зажатой левой кнопкой. Начните с уже взятого узла, чтобы снять отметки. Стрелка отменяет одно действие. «Готово» возвращает просмотр. Узел сохранит отметку в следующих актах, пока остаётся в плане в том же наборе оружия."),
-            ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Ctrl+Alt и F8 показывают панель, F5 меняет вид, F6 переключает раздел, F7 листает цели. Настройки открываются шестерёнкой."),
+            ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Ctrl+Alt и F8 показывают панель, F5 меняет вид, F6 переключает раздел, F7 листает цели. Ctrl+Alt+F10 открывает панель отметок и возвращает прежний вид. Настройки открываются шестерёнкой."),
             ("Изображения","Дерево и игровые изображения © Grinding Gear Games. Использованы открытый экспорт GGG и каталог ferris-filter. Неизвестные иконки отмечены вопросом. Приложение не связано с Grinding Gear Games.")]:
             box.addWidget(text(heading,14,MINT,True))
             box.addWidget(text(body,13,WHITE,False,True))
@@ -1728,8 +1902,6 @@ def main():
         return 0
     window.appear(window)
     window.show()
-    if window.s.first_run:
-        QTimer.singleShot(0,lambda:window.sources(True))
     return app.exec()
 
 

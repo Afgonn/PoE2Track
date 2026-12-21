@@ -342,7 +342,7 @@ class Hud(QWidget):
             text=short_source(src)
             if not r or not r.origin:text="Цель  ·  "+text
             write(p,16,h-50,355,19,text,GRAY,11)
-        keys="   ".join(f"F{i} {v}" for i,v in [(5,"вид"),(6,"раздел"),(7,"далее"),(8,"скрыть")] if i in self.available)
+        keys="   ".join(f"F{i} {v}" for i,v in [(5,"вид"),(6,"раздел"),(7,"далее"),(8,"скрыть"),(10,"отметки")] if i in self.available)
         footer=(stage+"   ·   "+tag) if mini else ("Ctrl+Alt   /   "+keys if keys else "Управление в окне PoE2Track")
         write(p,12,h-24,362,20,footer,GRAY,12,True,True)
         p.end()

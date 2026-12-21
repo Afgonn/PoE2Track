@@ -4,7 +4,7 @@ import unittest
 from tempfile import TemporaryDirectory
 from companion import candidates,settings,DEFAULTS
 from model import GEAR,TREE,SKILL,OK,NEED,EARLY,Entry,Source
-from session import Session,PRESETS
+from session import FLASH, Session,PRESETS
 from modifiers import russian,translated
 from sources import load
 
@@ -36,6 +36,7 @@ class TranslationTest(unittest.TestCase):
 class CompanionTest(unittest.TestCase):
     def test_order_and_sections(self):
         s=Session(None)
+        s.select_build(FLASH)
         tree=next(r for r in s.rows if r.entry.kind==TREE)
         s.set_status(tree,NEED)
         self.assertEqual(candidates(s,0)[0].entry,tree.entry)

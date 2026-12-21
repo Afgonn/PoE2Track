@@ -7,7 +7,7 @@ import unittest
 from equipment import evaluate
 from guide import check_find
 from model import GEAR, Entry, Source, EARLY
-from session import Session
+from session import FLASH, Session
 
 
 ITEMS=(Path(__file__).parent/"fixtures/items_ru.txt").read_text("utf8").strip().split("\n\n")
@@ -16,6 +16,7 @@ ITEMS=(Path(__file__).parent/"fixtures/items_ru.txt").read_text("utf8").strip().
 class RealItems(unittest.TestCase):
     def test_find_and_equip_act_two(self):
         session=Session(None)
+        session.select_build(FLASH)
         session.stage=1
         session.log=SimpleNamespace(level=(19,Source("Тест","—")))
         session.rebuild()

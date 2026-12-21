@@ -1,4 +1,4 @@
-"""State shared by the Qt dashboard, details, and read-only overlay."""
+"""State shared by the Qt dashboard, details, and overlay."""
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime
@@ -63,10 +63,20 @@ def unpack_item(slot, data):
                  source=Source(data["source"],data["time"]))
 
 
+class EmptyPlan:
+    path=Path()
+
+    def __init__(self):
+        self.data=[Snapshot("Билд не выбран",Source("Нет билда","—"))]
+
+    def poll(self):
+        return False
+
+
 class Session:
     def __init__(self,config=CONFIG):
         self.config=config
-        self.goal=Watch(FLASH)
+        self.goal=EmptyPlan()
         self.stage=0
         self.library={}
         self.name=""
@@ -96,7 +106,11 @@ class Session:
         try:
             if config and config.is_file():
                 cfg=json.loads(config.read_text("utf8"))
-                self.goal=Watch(bundled_path(cfg["build"]))
+                if cfg.get("build"):
+                    try:
+                        self.goal=Watch(bundled_path(cfg["build"]))
+                    except Exception as exc:
+                        self.initial_error="Не удалось загрузить билд · "+str(exc)
                 self.stage=int(cfg["stage"])
                 self.library={k:str(bundled_path(v)) for k,v in cfg.get("library",{}).items()}
                 self.catalog_auto=cfg.get("catalog_auto") is True
@@ -126,6 +140,10 @@ class Session:
         self.rebuild()
 
     @property
+    def empty(self):
+        return isinstance(self.goal,EmptyPlan)
+
+    @property
     def demo(self):
         return bool(self.hero and self.hero.path==DEMO)
 
@@ -153,7 +171,7 @@ class Session:
         self.initial_error=""
         if not self.config:
             return
-        cfg=dict(build=str(self.goal.path),stage=self.stage,library=self.library,catalog_auto=self.catalog_auto,release_auto=self.release_auto,animations=self.animations,quick=self.quick,demo_selected=self.demo,
+        cfg=dict(build="" if self.empty else str(self.goal.path),stage=self.stage,library=self.library,catalog_auto=self.catalog_auto,release_auto=self.release_auto,animations=self.animations,quick=self.quick,demo_selected=self.demo,
                  find_opacity=self.find_opacity,find_seconds=self.find_seconds,find_x=self.find_x,find_y=self.find_y,
                  find_screen=self.find_screen,weapon_set=self.weapon_set,equipment=self._equipment,
                  name=self.name,log=str(self.log.path) if self.log else "",marks=self.marks,main_choices=self.main_choices,hud=self.hud_options,
@@ -271,7 +289,7 @@ class Session:
         if self.scope!=legacy and legacy in self.marks and self.scope not in self.marks:
             self.marks[self.scope]=self.marks.pop(legacy)
         self.analysis=profile(self.build,hero.level,self.goal.data,self.main_choices.get(self.scope,""))
-        self.rows=compare(hero,self.build,self.analysis)
+        self.rows=[] if self.empty else compare(hero,self.build,self.analysis)
         if self.guide:
             decorate(self.rows,self.goal.data[self.stage-1] if self.stage else None)
         # Keep the latest automatic result underneath manual decisions.

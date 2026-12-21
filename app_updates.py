@@ -13,7 +13,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 from catalog_updates import APP_DIR, BIN_DIR, atom, encode, fetch, metadata
 from release_key import PUBLIC_KEY
 
-VERSION="0.11.0"
+VERSION="0.12.0"
 REPO="Afgonn/PoE2Track"
 SITE="https://github.com/"+REPO+"/releases"
 LATEST="https://api.github.com/repos/"+REPO+"/releases/latest"

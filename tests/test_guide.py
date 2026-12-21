@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from guide import check_find,save_stage,PLAN,NEW,REVISED
 from model import GEAR,SKILL,TREE,EARLY
-from session import Session,PRESETS,DEMO
+from session import FLASH, Session,PRESETS,DEMO
 from sources import load
 
 class Beginner(unittest.TestCase):
@@ -25,6 +25,7 @@ class Beginner(unittest.TestCase):
 
     def test_browse_and_quick_check(self):
         s=Session(None)
+        s.select_build(FLASH)
         self.assertTrue(s.guide)
         self.assertTrue(all(r.state==PLAN for r in s.rows))
         for text in [

@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import json
 
 from model import SKILL, TREE, NEED, OK
-from session import Session, PRESETS, fingerprint
+from session import FLASH, Session, PRESETS, fingerprint
 from companion import candidates
 
 
@@ -24,6 +24,7 @@ class PassiveProgress(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.cfg=Path(tmp.name)/"local.json"
         self.s=Session(self.cfg)
+        self.s.select_build(FLASH)
 
     def test_existing_marks_all_transitions(self):
         s=self.s
@@ -118,6 +119,7 @@ class GemProgress(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.cfg=Path(tmp.name)/"local.json"
         self.s=Session(self.cfg)
+        self.s.select_build(FLASH)
 
     def test_all_bundled_transitions_with_old_format(self):
         for path in PRESETS:

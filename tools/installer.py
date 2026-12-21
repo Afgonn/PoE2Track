@@ -52,7 +52,7 @@ def initialize(path, version):
     info.Persist()
     add_data(db, "Property", [
         ("UpgradeCode", guid(None)), ("ARPNOMODIFY", "1"), ("ARPPRODUCTICON", "PoE2Track.ico"),
-        ("SecureCustomProperties", "OLDVERSIONS;NEWVERSIONS"), ("DefaultUIFont", "Normal"),
+        ("SecureCustomProperties", "OLDVERSIONS;NEWVERSIONS;INSTALLDIR;MENULINK;DESKLINK"), ("DefaultUIFont", "Normal"),
     ])
     add_data(db, "Upgrade", [
         (guid(None), None, version, None, 1, None, "OLDVERSIONS"),
@@ -100,6 +100,57 @@ def filename(name, alias):
     return f"{alias}|{name}"
 
 
+def render_banner(path):
+    """Render the vector crest at print resolution instead of enlarging the 16px icon."""
+    import math
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QGuiApplication, QPainter, QImage, QPen, QColor, QFont, QLinearGradient
+    from PySide6.QtSvg import QSvgRenderer
+    app = QGuiApplication.instance() or QGuiApplication([])
+    image = QImage(1680, 324, QImage.Format.Format_RGB32)
+    p = QPainter(image)
+    try:
+        p.scale(3, 3)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        bg = QLinearGradient(0, 0, 560, 108)
+        for t, color in [(0, "#441924"), (.35, "#221416"), (.68, "#120f12"), (1, "#331820")]:
+            bg.setColorAt(t, QColor(color))
+        p.fillRect(0, 0, 560, 108, bg)
+        p.setPen(QPen(QColor("#795036"), .8))
+        for y in (5, 102):
+            p.drawLine(0, y, 560, y)
+        center = QPointF(486, 54)
+        for radius in (21, 33, 39, 67, 72, 96):
+            p.drawEllipse(center, radius, radius)
+        for i in range(12):
+            angle = i * math.pi / 6
+            delta = QPointF(math.cos(angle), math.sin(angle))
+            p.drawLine(center + delta * 21, center + delta * 98)
+            for radius in (21, 39, 67):
+                p.setBrush(QColor("#bb8350" if radius == 39 else "#531f22"))
+                p.drawEllipse(center + delta * radius, 2.8, 2.8)
+        svg = QSvgRenderer(str(ROOT / "data/crest.svg"))
+        if not svg.isValid():
+            raise ValueError("Invalid crest")
+        svg.render(p, QRectF(22, 14, 80, 80))
+        font = QFont("Georgia")
+        font.setBold(True)
+        font.setPixelSize(33)
+        p.setFont(font)
+        p.setPen(QColor("#f9d99d"))
+        p.drawText(120, 56, "PoE2Track")
+        font = QFont("Segoe UI")
+        font.setPixelSize(12)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2)
+        p.setFont(font)
+        p.setPen(QColor("#d2b798"))
+        p.drawText(122, 78, "PATH OF EXILE 2   /   БИЛДЫ")
+    finally:
+        p.end()
+    if not image.scaled(1120, 216, mode=Qt.TransformationMode.SmoothTransformation).save(str(path), "BMP"):
+        raise ValueError("Cannot render installer banner")
+
+
 def payload(db, files, work):
     directories = {"": "INSTALLDIR"}
     rows = [
@@ -107,6 +158,7 @@ def payload(db, files, work):
         ("LocalAppDataFolder", "TARGETDIR", "."),
         ("ProgramsDir", "LocalAppDataFolder", "Programs"),
         ("INSTALLDIR", "ProgramsDir", "POE2TR~1|PoE2Track"),
+        ("DesktopFolder", "TARGETDIR", "."),
         ("ProgramMenuFolder", "TARGETDIR", "."),
     ]
     table = []
@@ -134,11 +186,24 @@ def payload(db, files, work):
     add_data(db, "File", table)
     icon = str(files["_internal/data/crest.ico"])
     add_data(db, "Icon", [("PoE2Track.ico", msi.Binary(icon))])
-    add_data(db, "Binary", [("Crest", msi.Binary(icon))])
-    add_data(db, "Shortcut", [
-        ("StartMenu", "ProgramMenuFolder", "POE2TR~1|PoE2Track", "CINSTALLDIR",
-         "[#AppExe]", None, "PoE2Track", None, "PoE2Track.ico", 0, 1, "INSTALLDIR")
-    ])
+    banner = work / "banner.bmp"
+    render_banner(banner)
+    add_data(db, "Binary", [("Banner", msi.Binary(str(banner)))])
+    registry = r"Software\PoE2Track\Installer"
+    add_data(db, "Registry", [("InstallPath", 1, registry, "InstallPath", "[INSTALLDIR]", "CINSTALLDIR")])
+    add_data(db, "RegLocator", [("PreviousPath", 1, registry, "InstallPath", 2)])
+    add_data(db, "AppSearch", [("SAVEDPATH", "PreviousPath")])
+    add_data(db, "CustomAction", [("RestorePath", 51, "INSTALLDIR", "[SAVEDPATH]")])
+    for key, folder, level in (("StartMenu", "ProgramMenuFolder", 1), ("Desktop", "DesktopFolder", 2)):
+        comp, reg = "C" + key, "R" + key
+        add_data(db, "Feature", [(key, None, key, None, 0, level, None, 0)])
+        add_data(db, "Component", [(comp, guid("link:" + key), folder, 260, None, reg)])
+        add_data(db, "FeatureComponents", [(key, comp)])
+        add_data(db, "Registry", [(reg, 1, registry, key, "[ProductVersion]", comp)])
+        add_data(db, "Shortcut", [
+            (key, folder, "POE2TR~1|PoE2Track", comp, "[#AppExe]", None,
+             "PoE2Track", None, "PoE2Track.ico", 0, 1, "INSTALLDIR")
+        ])
     cabinet = str(work / CAB)
     msi.FCICreate(cabinet, [(str(path), path.name) for path in files.values()])
     msi.add_stream(db, CAB, cabinet)
@@ -148,44 +213,82 @@ def payload(db, files, work):
 def wizard(db):
     add_data(db, "TextStyle", [
         ("Normal", "Segoe UI", 9, 0x332D28, 0),
-        ("Heading", "Segoe UI", 14, 0x2F204B, 1),
+        ("Label", "Segoe UI", 9, 0x2F204B, 1),
+        ("Heading", "Segoe UI", 12, 0x2F204B, 1),
     ])
 
     def dialog(key, heading, body, buttons=()):
+        y = 253 if key == "Welcome" else 192
         primary = buttons[0][0] if buttons else None
-        add_data(db, "Dialog", [(key, 50, 50, 360, 178, 7 if buttons else 1,
+        add_data(db, "Dialog", [(key, 50, 50, 420, y+43, 7 if buttons else 1,
                                  "PoE2Track  [ProductVersion]", primary or "Title",
                                  primary, buttons[-1][0] if buttons else None)])
         controls = [
-            (key, "Logo", "Icon", 14, 13, 34, 34, 3, None, "Crest", None, None),
-            (key, "Title", "Text", 56, 20, 294, 25, 3, None, r"{\Heading}" + heading, None, None),
-            (key, "Body", "Text", 20, 58, 323, 73, 3, None, body, None, None),
-            (key, "Line", "Line", 0, 137, 360, 0, 3, None, None, None, None),
+            (key, "Logo", "Bitmap", 0, 0, 420, 81, 3, None, "Banner", None, None),
+            (key, "Title", "Text", 20, 92, 380, 19, 3, None, r"{\Heading}" + heading, None, None),
+            (key, "Body", "Text", 20, 115, 380, 17 if key == "Welcome" else 42, 3, None, body, None, None),
+            (key, "Line", "Line", 0, y, 420, 0, 3, None, None, None, None),
         ]
         for n, (button, label, events) in enumerate(buttons):
-            controls.append((key, button, "PushButton", 348 - (len(buttons)-n)*98, 147, 92, 21, 3,
-                             None, label, buttons[(n+1) % len(buttons)][0], None))
-            add_data(db, "ControlEvent", [(key, button, action, arg, "1", j)
-                                          for j, (action, arg) in enumerate(events, 1)])
+            controls.append((key, button, "PushButton", 406 - (len(buttons)-n)*103, y+10, 97, 22, 3,
+                             None, label, "Path" if key == "Welcome" and button == "Cancel" else buttons[(n+1) % len(buttons)][0], None))
+            add_data(db, "ControlEvent", [(key, button, event[0], event[1], event[2] if len(event)>2 else "1", j)
+                                          for j, event in enumerate(events, 1)])
         if not buttons:
-            controls.append((key, "Bar", "ProgressBar", 20, 102, 320, 12, 3, None, None, None, None))
+            controls.append((key, "Bar", "ProgressBar", 20, 155, 380, 12, 3, None, None, None, None))
             add_data(db, "EventMapping", [(key, "Bar", "SetProgress", "Progress")])
         add_data(db, "Control", controls)
 
     done = ("EndDialog", "Return")
     cancel = ("Cancel", "Отмена", [("EndDialog", "Exit")])
     finish = ("Finish", "Готово", [done])
-    dialog("Welcome", "Установка PoE2Track", "Закройте запущенную программу перед установкой.\r\n"
-           "Ярлык появится в меню «Пуск» текущего пользователя.\r\n\r\nПапка установки\r\n[INSTALLDIR]",
-           [("Install", "Установить", [done]), cancel])
+    target = ("SetTargetPath", "INSTALLDIR")
+    add_data(db, "CheckBox", [("MENULINK", "1"), ("DESKLINK", "1")])
+    add_data(db, "Property", [("MENULINK", "1"), ("INSTALLLEVEL", "1")])
+    dialog("Welcome", "Установка PoE2Track", "Перед установкой закройте запущенную копию программы.",
+           [("Install", "Установить", [target, ("AddLocal", "StartMenu", "MENULINK"),
+                                        ("Remove", "StartMenu", "NOT MENULINK"),
+                                        ("AddLocal", "Desktop", "DESKLINK"),
+                                        ("Remove", "Desktop", "NOT DESKLINK"), done]), cancel])
+    key = "Welcome"
+    add_data(db, "Control", [
+        (key, "Folder", "Text", 20, 141, 380, 14, 3, None, r"{\Label}Папка установки", None, None),
+        (key, "Path", "PathEdit", 20, 158, 296, 20, 3, "INSTALLDIR", None, "Browse", None),
+        (key, "Browse", "PushButton", 322, 157, 78, 21, 3, None, "Обзор…", "Menu", None),
+        (key, "Links", "Text", 20, 193, 380, 15, 3, None, r"{\Label}Создать ярлыки", None, None),
+        (key, "Menu", "CheckBox", 20, 212, 165, 20, 3, "MENULINK", "В меню «Пуск»", "Desk", None),
+        (key, "Desk", "CheckBox", 201, 212, 190, 20, 3, "DESKLINK", "На рабочем столе", "Install", None),
+    ])
+    add_data(db, "ControlEvent", [
+        (key, "Browse", "[BackupPath]", "[INSTALLDIR]", "1", 1),
+        (key, "Browse", "SpawnDialog", "ChooseFolder", "1", 2),
+    ])
+    name = "ChooseFolder"
+    add_data(db, "Dialog", [(name, 50, 50, 380, 270, 7, "Выберите папку PoE2Track", "Folders", "OK", "Back")])
+    add_data(db, "Control", [
+        (name, "Drives", "DirectoryCombo", 14, 14, 199, 100, 3+7*65536, "INSTALLDIR", None, "Up", None),
+        (name, "Up", "PushButton", 219, 12, 54, 20, 3, None, "Вверх", "New", None),
+        (name, "New", "PushButton", 278, 12, 88, 20, 3, None, "Новая папка", "Folders", None),
+        (name, "Folders", "DirectoryList", 14, 39, 352, 146, 3, "INSTALLDIR", None, "Path", None),
+        (name, "Path", "PathEdit", 14, 192, 352, 20, 3, "INSTALLDIR", None, "OK", None),
+        (name, "OK", "PushButton", 183, 231, 88, 22, 3, None, "Выбрать", "Back", None),
+        (name, "Back", "PushButton", 278, 231, 88, 22, 3, None, "Отмена", "Drives", None),
+    ])
+    add_data(db, "ControlEvent", [
+        (name, "Up", "DirectoryListUp", "0", "1", 1),
+        (name, "New", "DirectoryListNew", "0", "1", 1),
+        (name, "OK", *target, "1", 1), (name, "OK", *done, "1", 2),
+        (name, "Back", "[INSTALLDIR]", "[BackupPath]", "1", 1),
+        (name, "Back", *done, "1", 2),
+    ])
     dialog("Maintenance", "PoE2Track уже установлен", "Закройте программу перед продолжением.\r\n"
            "При удалении личные настройки и сохранённые вещи останутся на компьютере.",
            [("Repair", "Восстановить", [("ReinstallMode", "amus"), ("Reinstall", "ALL"), done]),
             ("Uninstall", "Удалить", [("Remove", "ALL"), done]), cancel])
     dialog("ProgressDlg", "PoE2Track", "Подождите, пока Windows завершит операцию.")
-    dialog("ExitDialog", "Готово", "PoE2Track установлен. Для запуска откройте меню «Пуск».", [finish])
+    dialog("ExitDialog", "Готово", "PoE2Track установлен.\r\n[INSTALLDIR]", [finish])
     add_data(db, "Control", [
-        ("ExitDialog", "Removed", "Text", 20, 58, 323, 73, 2, None,
+        ("ExitDialog", "Removed", "Text", 20, 115, 380, 42, 2, None,
          "PoE2Track удалён. Личные настройки и данные персонажа сохранены.", None, None),
     ])
     add_data(db, "ControlCondition", [
@@ -199,6 +302,7 @@ def wizard(db):
 
 def actions(db):
     common = [("FindRelatedProducts", None, 200), ("LaunchConditions", None, 300),
+              ("AppSearch", None, 400), ("RestorePath", "SAVEDPATH AND NOT INSTALLDIR", 500),
               ("CostInitialize", None, 800), ("FileCost", None, 900), ("CostFinalize", None, 1000)]
     add_data(db, "InstallUISequence", common + [
         ("Welcome", "NOT Installed AND NOT REMOVE", 1100),
@@ -233,6 +337,11 @@ def verify(package, files):
         labels = query("SELECT `Text` FROM `Control` WHERE `Control`='Install'")
         if labels != [("Установить",)]:
             raise ValueError(f"Unexpected MSI localization: {labels}")
+        if set(query("SELECT `Shortcut`, `Directory_` FROM `Shortcut`")) != {
+                ("StartMenu", "ProgramMenuFolder"), ("Desktop", "DesktopFolder")}:
+            raise ValueError("Invalid shortcut destinations")
+        if set(query("SELECT `Property` FROM `CheckBox`")) != {("MENULINK",), ("DESKLINK",)}:
+            raise ValueError("Missing shortcut choice")
         names = query("SELECT `File`, `FileName` FROM `File`")
         if {key: name.split("|")[-1] for key, name in names} != {
                 path.name: Path(rel).name for rel, path in files.items()}:

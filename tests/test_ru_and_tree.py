@@ -9,7 +9,7 @@ from catalog import HASH, TREE as NODES, label
 from catalog_updates import encode, sha, check_updates
 from model import OK, NEED, TREE
 from modifiers import russian, normalized_mod
-from session import Session
+from session import FLASH, Session
 
 
 class LocaleTest(TestCase):
@@ -80,6 +80,7 @@ class TreeEditTest(TestCase):
         with TemporaryDirectory() as d:
             path=Path(d)/"local.json"
             s=Session(path)
+            s.select_build(FLASH)
             s.stage=1
             s.rebuild()
             items=self.goals(s)[:7]
@@ -98,6 +99,7 @@ class TreeEditTest(TestCase):
 
     def test_reject_stale_rows_and_failed_write(self):
         s=Session(None)
+        s.select_build(FLASH)
         stale=self.goals(s)[0]
         s.rebuild()
         current=self.goals(s)[0]

@@ -5,7 +5,7 @@ from catalog import HAND_SETS, in_set
 from companion import candidates
 from guide import check_find
 from model import GEAR
-from session import Session
+from session import FLASH, Session
 from upgrade import advice
 
 SWORD=(Path(__file__).parent/"fixtures/items_ru.txt").read_text("utf8").split("\n\n")[0]
@@ -16,6 +16,7 @@ class WeaponSets(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             cfg=Path(tmp)/"local.json"
             s=Session(cfg)
+            s.select_build(FLASH)
             s.stage=1
             s.change()
             for n in (1,2,3):
@@ -40,6 +41,7 @@ class WeaponSets(unittest.TestCase):
 
     def test_missing_set_never_silently_uses_another(self):
         s=Session(None)
+        s.select_build(FLASH)
         s.paste_item("Weapon1",SWORD)
         with self.assertRaisesRegex(ValueError,"III"):
             check_find(SWORD,s.rows,weapon_set=3)
@@ -51,6 +53,7 @@ class WeaponSets(unittest.TestCase):
 
     def test_selected_ring_takes_precedence(self):
         s=Session(None)
+        s.select_build(FLASH)
         s.stage=1
         s.rebuild()
         raw="Item Class: Rings\nRarity: Magic\nExample\n+20 to maximum Life"

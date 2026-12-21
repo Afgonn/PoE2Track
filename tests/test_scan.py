@@ -1,13 +1,14 @@
 """Offline regression tests without personal screenshots or screen access."""
 import unittest
 from model import Entry, GEAR, TREE, SKILL, OK, NEED, UNKNOWN, Source
-from session import Session, DEMO
+from session import FLASH, Session, DEMO
 
 
 
 class ScanTest(unittest.TestCase):
     def setUp(self):
         self.s=Session(None)
+        self.s.select_build(FLASH)
         self.source=Source("Тестовый кадр","12:00")
         self.gem="SkillGemBloodiedBlade"
 
