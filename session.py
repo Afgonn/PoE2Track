@@ -6,7 +6,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 from catalog_updates import state_dir, APP_DIR, BIN_DIR
-from catalog import ROOT, SLOTS, label
+from catalog import ROOT, SLOTS, label, in_set
 from model import GEAR, SKILL, TREE, KINDS, OK, NEED, EXTRA, ABSENT, FIT, Source, Snapshot, Entry, compare
 from sources import Watch, Log, load, pob, pob_item, link_key, clipboard_item_text
 from guide import decorate, CLASSES
@@ -61,6 +61,34 @@ def unpack_item(slot, data):
                  rarity=data["rarity"],item_class=data["item_class"],note=data["note"],
                  mods=tuple(data["mods"]),variants=tuple(data["variants"]),partial=data["partial"],
                  source=Source(data["source"],data["time"]))
+
+
+class QuickChange:
+    """One reversible local edit. A rebuild, including switching heroes, invalidates the card."""
+    def __init__(self,session,item,options,slot,source):
+        self.before=session.actual
+        self.source=source
+        self.rows=session.rows
+        self.weapon_set=session.weapon_set
+        self.options=options
+        self.slot=slot
+        self.item=item
+        self.saved=False
+        self.previous=None
+
+    def current(self,session):
+        return self.rows is session.rows and self.weapon_set==session.weapon_set
+
+    def apply(self,session):
+        if not self.current(session) or self.slot not in self.options or not in_set(self.slot,self.weapon_set):
+            raise ValueError("Данные изменились. Проверьте находку ещё раз.")
+        if self.saved:
+            session._set_item(self.slot,self.previous)
+        else:
+            self.previous=session.copies.get(self.slot) or session.observed.get((GEAR,self.slot,"",0))
+            session.equip_item(self.slot,self.item)
+        self.rows=session.rows
+        self.saved=not self.saved
 
 
 class EmptyPlan:
@@ -427,13 +455,18 @@ class Session:
         if not any(s.lstrip("\ufeff ").casefold().startswith(("rarity:","редкость:")) for s in text.splitlines()):
             raise ValueError("Скопируйте вещь из игры через Ctrl+C. Нет поля Rarity / Редкость.")
         item=pob_item(slot,text)
+        self.equip_item(slot,item)
+
+    def equip_item(self,slot,item):
+        """Use the exact parsed item that was compared, even if the clipboard changed."""
+        if slot not in SLOTS or item.kind!=GEAR or not item.item or item.partial:
+            raise ValueError("Скопируйте вещь целиком и проверьте слот.")
         if "gem" in item.item_class or "камн" in item.item_class or "gem" in item.rarity or "камень" in item.rarity:
             raise ValueError("Скопирован камень. Для этого слота скопируйте надетую вещь через Ctrl+C.")
         match=next((k for k,variants in CLASSES.items() if item.item_class.replace("-"," ") in variants),None)
         if match and not slot.startswith(match) and not (match=="Weapon" and slot.startswith("Offhand")):
             raise ValueError("Тип вещи не соответствует слоту. Выберите подходящий слот.")
-        item.source=now("Буфер · вручную")
-        self._set_item(slot,item)
+        self._set_item(slot,replace(item,key=slot,source=now("Буфер · вручную")))
 
     def clear_item(self,slot):
         """Discard the local override only. A file-backed item may reappear."""
@@ -441,9 +474,11 @@ class Session:
 
     def _set_item(self,slot,item):
         prior=self.copies.copy(),self.observed.copy()
-        if item:self.copies[slot]=item
-        else:self.copies.pop(slot,None)
+        self.copies.pop(slot,None)
         self.observed.pop((GEAR,slot,"",0),None)
+        if item:
+            if item.partial:self.observed[item.identity]=item
+            else:self.copies[slot]=item
         try:
             self._save_equipment()
         except OSError:

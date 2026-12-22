@@ -24,6 +24,8 @@ from catalog import ROOT, HASH, SLOTS, label, in_set, HAND_SETS
 from model import SKILL,GEAR,TREE,KINDS,OK,NEED,EXTRA,EARLY,UNKNOWN,ABSENT,FIT
 from equipment import PRIORITY
 from item_card import ItemCard, item_lines
+from loot_actions import LootActions, WIDTH
+from session import QuickChange
 from comparison_card import ComparisonCard, Comparison
 from upgrade import Advice, advice
 from build_profile import names_for, profile as analyze_stage, target_stat, effect_kind
@@ -130,11 +132,11 @@ def line_html(value,color=GRAY):
 
 
 class Hotkey(QAbstractNativeEventFilter):
-    def __init__(self,call,number=287,key=0x77):
+    def __init__(self,call,number=287,key=0x77,modifiers=3):
         super().__init__()
         self.call=call
         self.number=number
-        self.bound=bool(ctypes.windll.user32.RegisterHotKey(None,number,0x4003,key))
+        self.bound=bool(ctypes.windll.user32.RegisterHotKey(None,number,0x4000|modifiers,key))
         if self.bound:
             QApplication.instance().installNativeEventFilter(self)
 
@@ -295,6 +297,12 @@ class Window(QWidget):
         self.timeout.setSingleShot(True)
         self.timeout.timeout.connect(self.dismiss_result)
         self.find_card=ComparisonCard()
+        self.pending_gear=self.equip_hot=None
+        self.actions=LootActions()
+        self.actions.hover.connect(self.hover_actions)
+        self.actions.choose.connect(self.choose_slot)
+        self.actions.commit.connect(self.commit_change)
+        self.actions.dismiss.connect(self.dismiss_result)
         self.tip=ItemCard()
         self.hover_row=None
         self.find_active=False
@@ -324,8 +332,9 @@ class Window(QWidget):
         self.page_fx.fx.set_enabled(enabled)
         if not enabled:self.page_fx.clear()
         self.hud.set_motion(enabled)
+        self.actions.set_motion(enabled)
         if not enabled:
-            for panel in (self,self.toast,self.find_card):
+            for panel in (self,self.toast,self.find_card,self.actions):
                 fade=getattr(panel,"_fade",None)
                 if fade:
                     fade.stop()
@@ -621,6 +630,7 @@ class Window(QWidget):
 
     def refresh(self):
         s=self.s
+        if self.pending_gear and not self.pending_gear.current(s):self.dismiss_result()
         self.dashboard.setVisible(not s.empty)
         self.landing.setVisible(s.empty)
         self.toggle_btn.setEnabled(not s.empty)
@@ -1420,6 +1430,8 @@ class Window(QWidget):
             self.quick_hot.close()
         self.cancel_hover()
         self.tip.close()
+        self.clear_actions()
+        self.actions.close()
         self.find_card.close()
         self.toast.close()
         self.hud.close()
@@ -1621,13 +1633,96 @@ class Window(QWidget):
         if dialog and dialog.objectName()!="findDialog":return
         self.show_result(QApplication.clipboard().text())
 
+    def clear_actions(self):
+        self.pending_gear=None
+        self.actions.hide()
+        if self.equip_hot:
+            self.equip_hot.close()
+            self.equip_hot=None
+
+    def hover_actions(self,inside):
+        if not self.pending_gear or not self.find_active:return
+        if inside:self.timeout.stop()
+        else:self.timeout.start(1000*self.s.find_seconds)
+
+    def choose_slot(self,slot):
+        change=self.pending_gear
+        if not change or change.saved or slot not in change.options:return
+        if not change.current(self.s):
+            self.dismiss_result()
+            return
+        change.slot=slot
+        self.draw_change()
+        self.popup(self.find_card,True)
+
+    def bind_equip_hot(self):
+        if self.equip_hot:self.equip_hot.close()
+        self.equip_hot=None
+        change=self.pending_gear
+        if not (change and self.quick_hot and self.quick_hot.bound):return
+        undo=change.saved
+        def trigger():
+            if self.pending_gear is change and change.saved==undo:self.actions.save.click()
+        self.equip_hot=Hotkey(trigger,291 if undo else 290,0x7a,7 if undo else 3)
+
+    def commit_change(self):
+        change=self.pending_gear
+        if not change or not self.actions.isVisible() or QApplication.activeModalWidget():return
+        if not change.current(self.s):
+            self.dismiss_result()
+            return
+        try:
+            change.apply(self.s)
+        except (ValueError,OSError) as exc:
+            self.draw_change(error=str(exc) if isinstance(exc,ValueError) else
+                             "Проверьте доступ к папке настроек и повторите попытку.")
+        else:
+            self.bind_equip_hot()
+            self.refresh()
+            self.draw_change(undone=not change.saved)
+        self.popup(self.find_card,True)
+
+    def draw_change(self,error="",undone=False):
+        change=self.pending_gear
+        s=self.s
+        row,report=change.options[change.slot]
+        before=change.before.get(row.entry.identity)
+        decision=advice(row,before,change.item,report,s.current.level)
+        source=change.source
+        if change.saved:source=s.copies[change.slot].source
+        if error:
+            decision=Advice("Не удалось отменить" if change.saved else "Не удалось сохранить",
+                            error,"worse",decision.changes)
+        elif change.saved:
+            previous=before and (before.display_name or before.item or "прежнюю вещь")
+            detail=f"Можно вернуть «{previous}»." if previous else "Слот теперь участвует в сравнении находок."
+            decision=Advice("Сохранено в трекере",detail,"better",decision.changes)
+        elif undone:
+            decision=Advice("Замена отменена","Восстановлена прежняя запись." if before else
+                            "Слот снова пуст.","neutral",decision.changes)
+        elif before is None:
+            decision=Advice("В слоте нет записи","Если вещь уже надета, сохраните её для следующих сравнений.",
+                            "neutral")
+        self.actions.setFixedWidth(min(WIDTH,self.find_area().width()-24))
+        self.actions.configure(change,bool(self.equip_hot and self.equip_hot.bound))
+        self.result_title.setText(decision.title)
+        self.find_card.fill(Comparison(row,change.item,report,s.stage_label(s.stage),source,
+                                      s.build.source,before,decision,change.saved),self.card_area())
+
+    def card_area(self):
+        area=self.find_area()
+        return area.adjusted(0,0,0,-self.actions.height()) if self.pending_gear else area
+
     def show_result(self,raw,example=None):
+        self.clear_actions()
         s=example or self.s
         source=now("Пример" if example else "Буфер")
         stage="Пример" if example else s.stage_label(s.stage)
         panel=self.toast
+        options={}
         try:
-            row,verdict,item,report=check_find(raw,s.rows,self.pick,details=True,weapon_set=s.weapon_set)
+            row,verdict,item,report=check_find(raw,s.rows,self.pick,details=True,
+                                               weapon_set=s.weapon_set,options=options)
             self.result_title.setText("Предпросмотр" if example else "Проверка   ·   "+names(row.entry)[0])
             self.result_body.setText(translated(verdict))
             if item is not None:
@@ -1638,15 +1733,23 @@ class Window(QWidget):
                 if example:
                     equipped.source=source
                     decision=Advice("Пример · "+decision.title,"Проверьте положение окна и непрозрачность.",decision.tone,decision.changes)
-                panel.fill(Comparison(row,item,report,stage,source,s.build.source,
-                                      equipped,decision),self.find_area())
+                if not example and row.entry.key in options:
+                    self.pending_gear=QuickChange(s,item,options,row.entry.key,source)
+                    self.bind_equip_hot()
+                    self.draw_change()
+                else:
+                    panel.fill(Comparison(row,item,report,stage,source,s.build.source,
+                                          equipped,decision),self.find_area())
         except ValueError as exc:
+            self.clear_actions()
+            panel=self.toast
             self.result_title.setText("Не удалось сравнить")
             self.result_body.setText(str(exc))
         self.result_time.setText(f"{s.title}   /   {stage}\n{source}\nЦель · {s.build.source}")
         self.popup(panel,True)
 
     def dismiss_result(self):
+        self.clear_actions()
         self.timeout.stop()
         self.toast.hide()
         self.find_card.hide()
@@ -1659,16 +1762,22 @@ class Window(QWidget):
         return screens[i].availableGeometry() if 0<=i<len(screens) else self.hud.area()
 
     def position_result(self,panel):
-        area=self.find_area()
+        area=self.card_area() if panel is self.find_card else self.find_area()
         dx=max(0,area.width()-panel.width())
         dy=max(0,area.height()-panel.height())
         mx,my=min(12,dx//2),min(12,dy//2)
         panel.move(area.left()+mx+round((dx-2*mx)*self.s.find_x/100),
                    area.top()+my+round((dy-2*my)*self.s.find_y/100))
+        if self.pending_gear and panel is self.find_card:
+            self.actions.move(panel.x(),panel.y()+panel.height())
+            self.appear(self.actions,self.s.find_opacity/100,animate=not self.actions.isVisible())
+            self.actions.show()
+            self.actions.raise_()
 
     def popup(self,panel=None,finding=False):
         self.cancel_hover()
         panel=panel or self.toast
+        if panel is self.toast:self.clear_actions()
         self.timeout.stop()
         (self.find_card if panel is self.toast else self.toast).hide()
         self.find_active=finding
@@ -1685,7 +1794,8 @@ class Window(QWidget):
         panel.show()
         panel.raise_()
         panel.repaint()
-        self.timeout.start(1000*self.s.find_seconds if finding else 11000)
+        if not (self.pending_gear and self.actions.underMouse()):
+            self.timeout.start(1000*self.s.find_seconds if finding else 11000)
 
     def explain_build(self):
         d,box=self.dialog("Разбор билда")
@@ -1739,7 +1849,7 @@ class Window(QWidget):
         d,box=self.dialog("Проверить находку")
         d.setObjectName("findDialog")
         box.addWidget(text("Наведите на находку в игре, нажмите Ctrl+C, затем кнопку проверки или Ctrl+Alt+F9. Повторное нажатие сразу заменяет результат.",14,WHITE,False,True))
-        box.addWidget(text("Для сравнения сначала укажите надетую вещь. Проверка не меняет снаряжение и читает буфер только по нажатию.",13,GRAY,False,True))
+        box.addWidget(text("При включённой проверке Ctrl+Alt+F11 сохраняет показанную вещь в трекере. Для отмены нажмите кнопку на карточке. Экипировку в игре вы меняете сами.",13,GRAY,False,True))
         heading=layout(h=True)
         box.addLayout(heading)
         heading.addWidget(text("Окно результата",15,GOLD,True),1)
@@ -1768,7 +1878,7 @@ class Window(QWidget):
             for panel in (self.toast,self.find_card):
                 if panel.isVisible():
                     self.appear(panel,self.s.find_opacity/100,animate=False)
-                    if panel is self.find_card:panel.fill(panel.content,self.find_area())
+                    if panel is self.find_card:panel.fill(panel.content,self.card_area())
                     self.position_result(panel)
             self.timeout.start(1000*self.s.find_seconds)
         heading.addWidget(button("Показать пример",preview,"flat"))
@@ -1879,7 +1989,7 @@ class Window(QWidget):
         for heading,body in [
             ("1    Выберите билд и акт","Смотрите навыки и их поддержки, вещи и дерево. «Что нового» показывает добавления и изменения по сравнению с предыдущим этапом. Для встроенной помощи нажмите «Подсказки в игре»."),
             ("2    Подключите уровень по желанию","Введите имя в «Мой персонаж». Журнал игры сообщает о повышении уровня, но не показывает надетые вещи, камни, взятые узлы и процент опыта."),
-            ("3    Сравните находку","Сохраните надетую вещь в её слоте. Скопируйте находку через Ctrl+C и нажмите «Проверить находку» или Ctrl+Alt+F9."),
+            ("3    Сравните находку","Скопируйте вещь через Ctrl+C и нажмите «Проверить находку» или Ctrl+Alt+F9. Когда наденете её в игре, нажмите «Сохранить как надетую» в карточке."),
             ("4    Отмечайте прогресс","ПКМ по камню, вещи или узлу → «Есть» или «Нужно». Камни сохраняют статус в следующих актах при том же ранге и навыке. «Авто» снимает отметку с текущего этапа и дальше. Отметки вещей действуют на одном этапе."),
             ("5    Отметьте пассивки","Нажмите «Отмечать» и проведите по ветке с зажатой левой кнопкой. Начните с уже взятого узла, чтобы снять отметки. Стрелка отменяет одно действие. «Готово» возвращает просмотр. Узел сохранит отметку в следующих актах, пока остаётся в плане в том же наборе оружия."),
             ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Ctrl+Alt и F8 показывают панель, F5 меняет вид, F6 переключает раздел, F7 листает цели. Ctrl+Alt+F10 открывает панель отметок и возвращает прежний вид. Настройки открываются шестерёнкой."),

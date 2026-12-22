@@ -2,8 +2,8 @@
 from pathlib import Path
 import re
 import string
-from catalog import label, in_set
-from model import GEAR, SKILL, EARLY, UNKNOWN, Entry
+from catalog import label, in_set, SLOTS
+from model import GEAR, SKILL, EARLY, UNKNOWN, Entry, Row
 from sources import pob_item, clipboard_item_text
 from equipment import evaluate, WEAPON_ALIASES, OFFHAND_TYPES
 
@@ -83,7 +83,7 @@ CLASSES={
 }
 
 
-def check_find(raw,rows,selected=None,*,details=False,weapon_set=None):
+def check_find(raw,rows,selected=None,*,details=False,weapon_set=None,options=None):
     """Return a short verdict without recording anything on the character."""
     if not raw or len(raw)>32000:
         raise ValueError("Скопируйте вещь или камень в игре через Ctrl+C.")
@@ -128,6 +128,16 @@ def check_find(raw,rows,selected=None,*,details=False,weapon_set=None):
                 (key=="Weapon" and r.entry.key.startswith("Offhand") and r.entry.item)] if key else by_name
     if not candidates and not key and not item_class and selected and selected in targets:
         candidates=[selected]
+    # The interactive comparison can record a known slot even without a goal.
+    # Preserve the default scorer and preferred slot for existing callers.
+    extras=[]
+    if options is not None and key and weapon_set:
+        for slot in SLOTS:
+            if not in_set(slot,weapon_set) or not slot.startswith(key):continue
+            if slot=="Ring3" and not any(r.entry.key==slot for r in targets):continue
+            if not any(r.entry.key==slot for r in candidates):
+                extras.append(Row(Entry(GEAR,slot),UNKNOWN,"","",None,outside=True))
+        if not candidates:candidates,extras=extras,[]
     if not candidates and weapon_set and key in ("Weapon","Offhand"):
         roman=("I","II","III")[weapon_set-1]
         raise ValueError(f"В наборе {roman} нет цели и надетой вещи для этого слота. Выберите набор в «Экипировке» или укажите надетую вещь.")
@@ -137,8 +147,13 @@ def check_find(raw,rows,selected=None,*,details=False,weapon_set=None):
         # A saved slot outside the guide is a baseline, never a build requirement.
         goal=Entry(GEAR,row.entry.key) if getattr(row,"outside",False) else row.entry
         return evaluate(goal,item,row.rating.guide if row.rating else None)
+    grades={id(r):rate(r) for r in candidates+extras}
+    if options is not None and (key or by_name):
+        for r in candidates+extras:
+            if r.entry.key in SLOTS:
+                options.setdefault(r.entry.key,(r,grades[id(r)]))
     def score(row):
-        report=rate(row)
+        report=grades[id(row)]
         before=row.rating.score if row.rating else None
         delta=report.score-before if before is not None and report.score is not None else -101
         return (not report.blocked, bool(row.entry.unique and row in by_name),
@@ -147,7 +162,9 @@ def check_find(raw,rows,selected=None,*,details=False,weapon_set=None):
                 delta, report.score if report.score is not None else -1, row in by_name)
     row=max(candidates,key=score)
     target=row.entry
-    report=rate(row)
+    report=grades[id(row)]
+    if options is not None and row.entry.key in options:
+        options[row.entry.key]=(row,report)
     hint="Вне плана" if getattr(row,"outside",False) else target.unique or target.item or "цель этапа"
     summary=[label(target.key).split(" / ")[0]+"   ·   "+hint]
     if row.state==EARLY:

@@ -1,4 +1,4 @@
-"""Passive loot comparison. The recommendation and the plan score are separate."""
+"""Click-through body of the loot comparison. The recommendation and the plan score are separate."""
 from dataclasses import dataclass
 import re
 from PySide6.QtCore import Qt, QRectF
@@ -10,6 +10,7 @@ from visuals import font, item_name
 from model import Entry, Source, Row
 from equipment import Rating
 from upgrade import Advice
+from loot_actions import BASE, WIDTH, RIM, RULE, PAD
 
 RED="#ff968b"
 PALETTE={
@@ -30,6 +31,7 @@ class Comparison:
     goal_source: Source
     equipped: Entry | None
     decision: Advice
+    saved: bool = False
 
 
 def _name(item):
@@ -44,9 +46,12 @@ class ComparisonCard(ItemCard):
         row=c.row
         self.old=row.rating.score if c.equipped and row.rating and not row.outside else None
         self.new=c.report.score if not row.outside else None
-        w=min(490,area.width()-24)
+        w=min(WIDTH,area.width()-24)
         limit=area.height()-36
         self.reason=" ".join(c.decision.reason.split())
+        if not c.saved and c.decision.tone=="better" and len(c.decision.changes)==1:
+            change=re.match(r"^↑\s*(\S+\s*→\s*\S+)\s+(.+)$",c.decision.changes[0])
+            if change:self.reason=change[2][:1].upper()+change[2][1:]+"  "+change[1]
         fm=QFontMetrics(font(14))
         height=fm.boundingRect(0,0,w-38,1000,Qt.TextFlag.TextWordWrap,self.reason).height()
         self.banner=64+max(fm.height(),height)
@@ -66,15 +71,31 @@ class ComparisonCard(ItemCard):
         self.footers=[]
         if c.equipped:
             origin=c.equipped.source or (row.automatic or row).origin
-            self.footers.append("Надето   ·   "+(str(origin) if origin else "источник неизвестен"))
-        self.footers.append("Находка   ·   "+str(c.source))
+            self.footers.append(("Было   ·   " if c.saved else "Надето   ·   ")+(str(origin) if origin else "источник неизвестен"))
+        self.footers.append(("Надето   ·   " if c.saved else "Находка   ·   ")+str(c.source))
         if not row.outside:self.footers.append("Цель   ·   "+str(c.goal_source))
         # Reserve the verdict, item names and provenance before optional details.
         h=self.banner+122+len(self.footers)*16+20
+        # Both columns share a baseline even when only one name wraps.
+        names=QFontMetrics(font(15,True))
+        self.name_lines=[]
+        available=w//2-PAD-8-20
+        for item in (c.equipped,c.candidate):
+            name=_name(item) if item else "Вещь не указана"
+            parts=[name]
+            if h+names.height()<=limit and names.horizontalAdvance(name)>available:
+                split=max((i for i,ch in enumerate(name) if ch==" " and
+                           names.horizontalAdvance(name[:i])<=available),default=0)
+                if split:parts=[name[:split],name[split+1:]]
+            self.name_lines.append(parts)
+        self.extra=names.height() if any(len(x)>1 for x in self.name_lines) else 0
+        h+=self.extra
         self.lines=self.lines[:max(0,(limit-h-26)//25)]
         if self.lines:h+=26+25*len(self.lines)
         self.goal_lines=self.goal_lines[:max(0,min(3 if self.lines else 5,(limit-h-28)//22))]
         if self.goal_lines:h+=28+22*len(self.goal_lines)
+        self.setAccessibleName(c.decision.title)
+        self.setAccessibleDescription(". ".join([self.reason,label(row.entry.key),self.title,*self.lines,*self.footers]))
         self.setFixedSize(w,min(h,limit))
         self.update()
 
@@ -98,7 +119,7 @@ class ComparisonCard(ItemCard):
             p.drawText(QRectF(x,y,width,height),flags,s)
         def rect(x,y,width,height,color):
             p.fillRect(QRectF(x,y,width,height),QColor(color))
-        rect(0,0,w,h,"#110f11")
+        rect(0,0,w,h,BASE)
         g=QLinearGradient(0,0,w,self.banner)
         g.setColorAt(0,QColor(self.bg))
         g.setColorAt(1,QColor("#191517"))
@@ -109,10 +130,11 @@ class ComparisonCard(ItemCard):
         p.rotate(45)
         p.drawRect(QRectF(-13,-13,26,26))
         p.restore()
-        symbol=self.symbol
+        symbol="✓" if c.saved and c.decision.tone=="better" else self.symbol
+        if c.decision.title.startswith("Не удалось"):symbol="!"
         if symbol=="·":symbol="=" if c.equipped and not self.lines and self.new==self.old and self.new is not None else "i"
         put(19,12,36,36,symbol,22,self.tint,True,center)
-        title=c.decision.title.upper()
+        title=c.decision.title
         size=22
         while size>14 and QFontMetrics(font(size,True)).horizontalAdvance(title)>w-85:size-=1
         put(67,9,w-84,42,title,size,self.tint,True)
@@ -122,30 +144,32 @@ class ComparisonCard(ItemCard):
         slot=label(c.row.entry.key).split(" / ")[0]
         goal=item_name(c.row.entry)
         plan="Вне плана" if c.row.outside else "Цель  ·  "+(goal or "этап")
-        put(18,y+3,mid-22,27,slot+"   /   "+c.stage,13,GOLD,True)
-        put(mid+4,y+3,mid-22,27,plan,13,MUTED,False,right)
+        put(PAD,y+3,mid-PAD-4,27,slot+"   /   "+c.stage,13,GOLD,True)
+        put(mid+4,y+3,mid-PAD-4,27,plan,13,MUTED,False,right)
         y+=33
-        for x,item,name,score,grade in ((15,c.equipped,"НАДЕТО",self.old,c.row.rating),
-                                        (mid+8,c.candidate,"НАХОДКА",self.new,c.report)):
-            width=mid-23
-            rect(x,y,width,80,"#252022")
-            put(x+10,y+3,width-20,21,name,11,MUTED,True)
+        for x,item,name,score,grade in ((PAD,c.equipped,"До замены" if c.saved else "Надето",self.old,c.row.rating),
+                                        (mid+8,c.candidate,"Теперь надето" if c.saved else "Находка",self.new,c.report)):
+            width=mid-PAD-8
+            rect(x,y,width,80+self.extra,"#252022")
+            put(x+10,y+3,width-20,21,name,13,MUTED,True)
             tint=TINT.get(grade.rarity,WHITE) if grade else WHITE
-            put(x+10,y+22,width-20,24,_name(item) if item else "Вещь не указана",15,tint,True)
+            for n,line in enumerate(self.name_lines[int(x>mid)]):
+                put(x+10,y+22+n*self.extra,width-20,24,line,15,tint,True)
+            if not item:continue
             if score is not None:
-                put(x+10,y+46,width-20,24,f"{score} / 100  по плану",14,WHITE,True)
-                rect(x+10,y+71,width-20,3,"#514644")
-                rect(x+10,y+71,(width-20)*score/100,3,GOLD)
+                put(x+10,y+46+self.extra,width-20,24,f"{score} / 100  по плану",14,WHITE,True)
+                rect(x+10,y+71+self.extra,width-20,3,"#514644")
+                rect(x+10,y+71+self.extra,(width-20)*score/100,3,GOLD)
             else:
-                hint="Без оценки по плану" if item else "Откройте слот экипировки"
+                hint="Без оценки по плану"
                 if grade and grade.incomplete_plan:hint=grade.progress
-                put(x+10,y+46,width-20,24,hint,13,MUTED)
-        put(mid-10,y+23,20,30,"→",15,GOLD,True,center)
-        y+=89
+                put(x+10,y+46+self.extra,width-20,24,hint,13,MUTED)
+        put(mid-10,y+23+self.extra//2,20,30,"→",15,GOLD,True,center)
+        y+=89+self.extra
         if self.lines:
-            put(18,y,w-36,26,"ПРИ ЗАМЕНЕ",11,GOLD,True)
-            put(w-185,y,66,26,"Сейчас",12,MUTED,False,right)
-            put(w-100,y,66,26,"Станет",12,MUTED,False,right)
+            put(18,y,w-36,26,"Изменения" if c.saved else "При замене",13,GOLD,True)
+            put(w-185,y,66,26,"Было" if c.saved else "Сейчас",12,MUTED,False,right)
+            put(w-100,y,66,26,"Стало" if c.saved else "Станет",12,MUTED,False,right)
             y+=26
             for i,line in enumerate(self.lines):
                 if i%2==0:rect(14,y,w-28,25,"#1e1a1b")
@@ -161,16 +185,16 @@ class ComparisonCard(ItemCard):
                 else:put(19,y,w-38,25,line)
                 y+=25
         if self.goal_lines:
-            put(18,y+3,w-156,25,"РАСПОЗНАННЫЕ ЦЕЛИ" if c.report.incomplete_plan else "ЦЕЛИ ЭТАПА",11,GOLD,True)
-            put(w-140,y+3,106,25,"На находке",12,MUTED,False,right)
+            put(18,y+3,w-156,25,"Распознанные цели" if c.report.incomplete_plan else "Цели этапа",13,GOLD,True)
+            put(w-140,y+3,106,25,"На вещи" if c.saved else "На находке",12,MUTED,False,right)
             y+=28
             for line,value,color in self.goal_lines:
                 put(18,y,w-138,22,line,14,color)
                 put(w-116,y,82,22,value,14,color,True,right)
                 y+=22
-        rect(15,y+7,w-30,1,"#544235")
+        rect(PAD,y+7,w-2*PAD,1,RULE)
         for i,line in enumerate(self.footers):
-            put(18,y+12+i*16,w-36,16,line,11,MUTED)
-        p.setPen(QPen(QColor("#997749"),1))
+            put(PAD,y+12+i*16,w-2*PAD,16,line,12,MUTED)
+        p.setPen(QPen(QColor(RIM),1))
         p.drawRect(0,0,w-1,h-1)
         p.end()

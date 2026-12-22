@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QPoint
+from PySide6.QtGui import QPixmap,QPainter
 from PySide6.QtWidgets import QComboBox,QPushButton,QSlider
 from session import APP_DIR, PRESETS, DEMO
 from model import KINDS, GEAR, TREE, SKILL, OK, NEED
@@ -89,6 +90,20 @@ def check_tree_edit(w,app,directory):
     w.switch(SKILL)
 
 
+def capture_finding(w,path):
+    # The transparent body and native mouse strip are two adjacent tool windows.
+    card,actions=w.find_card,w.actions
+    assert actions.isVisible() and actions.width()==card.width()
+    assert actions.pos()==card.pos()+QPoint(0,card.height())
+    assert actions.windowFlags()&Qt.WindowType.WindowDoesNotAcceptFocus
+    assert not actions.windowFlags()&Qt.WindowType.WindowTransparentForInput
+    image=QPixmap(card.width(),card.height()+actions.height())
+    with QPainter(image) as p:
+        card.render(p,QPoint())
+        actions.render(p,QPoint(0,card.height()))
+    assert image.save(str(path))
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -165,7 +180,7 @@ def run(w,app):
     report["gem_transfer"]=True
     w.stage.setCurrentIndex(0)
     w.toast.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
-    for card in (w.tip,w.find_card):
+    for card in (w.tip,w.find_card,w.actions):
         card.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     w.show_result("Item Class: Boots\nRarity: Rare\nSample\nMail Sabatons\n--------\n10% increased Movement Speed")
     assert "1 из 2" in w.result_body.text()
@@ -185,7 +200,9 @@ def run(w,app):
     assert abs(w.find_card.windowOpacity()-.61)<.01
     area=w.find_area()
     assert abs(w.find_card.x()-area.left()-12)<3
-    assert abs(w.find_card.geometry().bottom()-area.bottom()+12)<3
+    assert abs(w.actions.geometry().bottom()-area.bottom()+12)<3
+    assert w.actions.y()==w.find_card.y()+w.find_card.height()
+    assert abs(w.actions.windowOpacity()-.61)<.01
     report["find_position"]=True
     w.show_result("Класс предмета: Амулеты\nРедкость: Редкий\nПример\nАлый амулет\n--------\n+7(5-7) ко всем характеристикам")
     assert w.find_card.title=="Пример" and w.timeout.interval()==4000 and w.timeout.remainingTime()>2500
@@ -229,13 +246,35 @@ def run(w,app):
     w.show_result(better)
     app.processEvents()
     assert "Стоит заменить" in w.result_body.text() and (w.find_card.old,w.find_card.new)==(93,100) and w.find_card.lines
-    assert w.find_card.grab().save(str(directory/"upgrade.png"))
+    capture_finding(w,directory/"upgrade.png")
+    old=s.copies["Boots1"]
+    w.actions.save.click()
+    assert s.copies["Boots1"].item=="Better boots" and w.pending_gear.saved
+    capture_finding(w,directory/"saved.png")
+    w.actions.save.click()
+    assert s.copies["Boots1"]==old
+    report["quick_equip"]=True
+    s.current.level=12  # Reapply the synthetic level after rebuilding the snapshot.
     w.show_result(better.replace("+6% to Lightning Resistance","+30 to maximum Life"))
     assert "Оставьте надетую" in w.result_body.text()
     assert s.copies["Boots1"].item=="Other boots"
     w.dismiss_result()
     report["compared_equipped"]=True
     w.stage.setCurrentIndex(1)
+    w.show_result("Класс предмета: Кольца\nРедкость: Редкий\nПечать грозы\nКольцо с топазом\n--------\n+20 к максимуму здоровья")
+    w.actions.tabs["Ring2"].click()
+    app.processEvents()
+    assert w.find_card.content.row.entry.key=="Ring2"
+    capture_finding(w,directory/"rings.png")
+    w.actions.save.click()
+    assert "Ring2" in s.copies and "Ring1" not in s.copies
+    w.actions.save.click()
+    w.actions.cancel.click()
+    assert "Ring2" not in s.copies and not w.actions.isVisible()
+    w.show_result(better)
+    w.show_result("")
+    assert not w.pending_gear and not w.actions.isVisible() and not w.equip_hot
+    w.dismiss_result()
     for n in (1,2,3):
         w.set_buttons[n-1].click()
         app.processEvents()
