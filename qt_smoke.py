@@ -238,6 +238,22 @@ def run(w,app):
     assert item.rating.good and not w.meter.isHidden() and w.meter.value()==item.rating.score
     assert "9% → 10%" in w.details.toPlainText()
     report["boots_score"]=item.rating.score
+    for ledger in (True,False):
+        w.views[int(ledger)].click()
+        app.processEvents()
+        assert w.board.ledger==ledger and w.pick is item and w.board.pick is item
+        assert w.views[int(ledger)].isChecked() and not w.views[1-int(ledger)].isChecked()
+        for rect,target in w.board.hit:
+            assert w.board.at(rect.center()) is target
+            assert not any(rect.intersects(other) for other,r in w.board.hit if target is not r)
+        assert len(w.board.hit)==len(w.rows)
+        if ledger:
+            w.search.setText("Boots")
+            assert w.pick is item and w.rows and len(w.board.hit)==len(w.rows)
+            w.search.clear()
+            w.page_fx.clear()
+            assert w.grab().save(str(directory/"gear-list.png"))
+    report["gear_views"]=True
     assert w.grab().save(str(directory/"rating.png"))
     assert w.analysis_button.isVisible()
     # Synthetic replacement, compared with the equipped pair, never auto-equipped.

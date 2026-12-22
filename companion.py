@@ -233,7 +233,7 @@ class Hud(QWidget):
             r=12 if k==key else 6
             tint=GOLD if k==key else MINT if k in goals and goals[k].state==OK else "#bca47c" if k in goals else "#665849"
             if k==key:halo(p,point.x(),point.y(),28,GOLD,100)
-            p.setBrush(QColor("#191414"))
+            p.setBrush(QColor("#171b1e"))
             p.setPen(QPen(QColor(tint),2 if k==key else 1))
             p.drawEllipse(point,r,r)
             sprite(p,self.art.node(k),point.x(),point.y(),r*1.65)
@@ -246,12 +246,12 @@ class Hud(QWidget):
         p.scale(self.factor,self.factor)
         h=self.height()/self.factor
         bg=QLinearGradient(0,0,WIDTH,h)
-        bg.setColorAt(0,QColor("#382327"))
-        bg.setColorAt(.55,QColor("#201617"))
-        bg.setColorAt(1,QColor("#130e10"))
+        bg.setColorAt(0,QColor("#24272a"))
+        bg.setColorAt(.55,QColor("#191c1f"))
+        bg.setColorAt(1,QColor("#111417"))
         p.setBrush(bg)
         p.setPen(QPen(QColor("#b08b54"),1))
-        p.drawRoundedRect(QRectF(1,1,WIDTH-2,h-2),9,9)
+        p.drawRect(QRectF(1,1,WIDTH-2,h-2))
         phase=self.reveal.remaining
         p.fillRect(QRectF(17,1,67-48*phase,2),QColor(GOLD))
         r=self.row
@@ -264,7 +264,7 @@ class Hud(QWidget):
         if not mini:
             sprite(p,QApplication.windowIcon().pixmap(68,68),32,30,31)
             write(p,55,8,244,24,s.title,WHITE,16,True)
-            box(p,QRectF(304,13,65,28),"#461d22","#95603c",6)
+            box(p,QRectF(304,13,65,28),"#403323","#95603c",0)
             write(p,304,13,65,28,level,MINT,14,True,True)
             write(p,55,32,245,18,stage+"   /   "+tag,GOLD,12,True)
             for i,k in enumerate(KINDS):
@@ -287,7 +287,7 @@ class Hud(QWidget):
             e=r.entry
             color=COLORS[r.state]
             if e.kind==GEAR:
-                box(p,QRectF(13,y+4,58,60),"#150e0f","#715130",6)
+                box(p,QRectF(13,y+4,58,60),"#101214","#715130",0)
             else:
                 p.setPen(QPen(QColor("#715130"),1.4))
                 p.setBrush(QColor("#110d0d"))
@@ -336,7 +336,7 @@ class Hud(QWidget):
             write(p,15,y+9,355,25,"Нет открытых целей",MINT,17,True)
             write(p,15,y+36,355,21,"Выберите другой раздел или этап билда",GRAY,13)
         p.restore()
-        p.fillRect(QRectF(15,h-26,355,1),QColor("#594337"))
+        p.fillRect(QRectF(15,h-26,355,1),QColor("#544b3f"))
         if not mini:
             src=r.origin if r and r.origin else s.build.source
             text=short_source(src)

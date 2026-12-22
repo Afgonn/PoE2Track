@@ -122,7 +122,7 @@ class ComparisonCard(ItemCard):
         rect(0,0,w,h,BASE)
         g=QLinearGradient(0,0,w,self.banner)
         g.setColorAt(0,QColor(self.bg))
-        g.setColorAt(1,QColor("#191517"))
+        g.setColorAt(1,QColor("#191c1f"))
         p.fillRect(1,1,w-2,self.banner,g)
         p.setPen(QPen(QColor(self.tint),1.5))
         p.save()
@@ -150,7 +150,7 @@ class ComparisonCard(ItemCard):
         for x,item,name,score,grade in ((PAD,c.equipped,"До замены" if c.saved else "Надето",self.old,c.row.rating),
                                         (mid+8,c.candidate,"Теперь надето" if c.saved else "Находка",self.new,c.report)):
             width=mid-PAD-8
-            rect(x,y,width,80+self.extra,"#252022")
+            rect(x,y,width,80+self.extra,"#212427")
             put(x+10,y+3,width-20,21,name,13,MUTED,True)
             tint=TINT.get(grade.rarity,WHITE) if grade else WHITE
             for n,line in enumerate(self.name_lines[int(x>mid)]):
@@ -172,7 +172,7 @@ class ComparisonCard(ItemCard):
             put(w-100,y,66,26,"Стало" if c.saved else "Станет",12,MUTED,False,right)
             y+=26
             for i,line in enumerate(self.lines):
-                if i%2==0:rect(14,y,w-28,25,"#1e1a1b")
+                if i%2==0:rect(14,y,w-28,25,"#191d20")
                 match=re.match(r"^([↑↓↕])\s*(\S+)\s*→\s*(\S+)\s+(.+)$",line)
                 if match:
                     sign,a,b,stat=match.groups()

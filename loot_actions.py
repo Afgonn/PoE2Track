@@ -7,9 +7,9 @@ from item_card import GOLD, WHITE
 from visuals import font
 
 # DESIGN.md / comparison
-WIDTH, PAD, GAP, HEIGHT, RADIUS = 490, 16, 8, 36, 6
-BASE, RIM, RULE = "#110f11", "#997749", "#544235"
-BUTTON, HOVER, PRESS = "#2c2421", "#42342b", "#502a28"
+WIDTH, PAD, GAP, HEIGHT, RADIUS = 490, 16, 8, 36, 0
+BASE, RIM, RULE = "#111417", "#997749", "#544b3f"
+BUTTON, HOVER, PRESS = "#252422", "#34302a", "#49121a"
 PRIMARY, ACTIVE, EDGE = "#702531", "#913542", "#d4a665"
 PUSH, HOLD, RETURN, FADE = 80, 90, 450, 160
 

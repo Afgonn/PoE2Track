@@ -15,11 +15,11 @@ from guide import PLAN,NEW,REVISED
 from ru_catalog import PASSIVES,from_en
 from modifiers import russian
 
-GOLD="#f1c477"
-MINT="#b8d598"
-WHITE="#f5e9d8"
-GRAY="#c2af98"
-DIM="#a99580"
+GOLD="#e4c28a"
+MINT="#9dc8a5"
+WHITE="#f1ede4"
+GRAY="#b4b6b5"
+DIM="#aca89e"
 COLORS={OK:MINT,NEED:"#ff9985",EARLY:"#dcae67",EXTRA:"#c5afd9",UNKNOWN:GRAY}
 SYMBOL={OK:"✓",NEED:"＋",EARLY:"◷",EXTRA:"◇",UNKNOWN:"?"}
 COLORS.update({PLAN:"#d7c7af",NEW:"#f6b071",REVISED:GOLD,ABSENT:GRAY})
@@ -191,7 +191,7 @@ class Board(QWidget):
         self.art=art
         self.filtered=False
         self.weapon_set=1
-        self.crest=QPixmap(str(ROOT/"data/crest.svg"))
+        self.ledger=False
         self.setMouseTracking(True)
         self.rows=[]
         self.hot=None
@@ -225,7 +225,7 @@ class Board(QWidget):
         self.highlight.reset()
         self.pulse.reset()
         self.arrange()
-        page=(kind,self.weapon_set,tuple(r.requirement for r in rows) if not self.filtered else None)
+        page=(kind,self.ledger,self.weapon_set,tuple(r.requirement for r in rows) if not self.filtered else None)
         if self.page!=page and not self.filtered:self.reveal.play()
         self.page=page
 
@@ -239,7 +239,7 @@ class Board(QWidget):
         self.hit=[]
         self.bands=[]
         if self.kind==GEAR:
-            height=self.arrange_gear(w)
+            height=self.arrange_list(w) if self.ledger else self.arrange_gear(w)
         else:
             y=2
             left=max(215,min(300,int(w*.36)))
@@ -262,7 +262,6 @@ class Board(QWidget):
 
     def arrange_gear(self,w):
         # A compact grid is easier to scan than a nearly empty inventory when filtering.
-        self.emblem=None
         self.divider=None
         self.empty_weapons=[]
         minimum=136
@@ -276,14 +275,19 @@ class Board(QWidget):
             bottom=any(k in rows for k in potions)
             extra=any(len(v)>1 or k not in hands+core+potions for k,v in self.groups.items())
             minimum=310+(116 if bottom else 0)
-            height=max(minimum,min(self.height()-4,710)) if not extra else minimum
+            height=max(minimum,min(self.height()-4,round(w*.8),710)) if not extra else minimum
+            if not extra:y+=max(0,(self.height()-height-4)//2)
             width=min(w,round(height*1.82),1100)
             x=(self.width()-width)//2
             unit=(width-4*gap)/5
             lower=max(100,round(height*.234)) if bottom else 0
             body=height-lower-(16 if bottom else 0)
             def slot(key,col,top,h):
-                rect=QRectF(x+col*(unit+gap),y+top,unit,h)
+                small=key.startswith(("Ring","Amulet","Charm","Flask"))
+                width=min(unit*.74,h) if small else unit
+                size=min(width,h) if key.startswith(("Ring","Amulet","Charm")) else h
+                dx=(unit-width)*(1 if key=="Ring1" else 0 if key in ("Ring2","Amulet1") else .5)
+                rect=QRectF(x+col*(unit+gap)+dx,y+top+h-size,width,size)
                 if key in rows:
                     self.hit.append((rect,rows[key]))
                 return rect
@@ -296,15 +300,14 @@ class Board(QWidget):
             slot("Helm1",2,0,cap)
             slot("BodyArmour1",2,cap+gap,span-cap-belt)
             slot("Belt1",2,body-belt,belt)
-            self.emblem=QRectF(x+unit+gap,y,unit,cap)
             slot("Amulet1",3,0,cap)
             for col,index,base in ((1,"1","Gloves1"),(3,"2","Boots1")):
                 slot("Ring"+index,col,cap+gap,cap)
                 slot(base,col,2*(cap+gap),span-2*cap)
             if bottom:
                 self.divider=(x,y+body+8,width)
-                slot("Flask1",0,body+16,lower)
-                slot("Flask2",4,body+16,lower)
+                slot("Flask1",.60 if "Charm3" not in rows else .16,body+16,lower)
+                slot("Flask2",3.40 if "Charm3" not in rows else 3.84,body+16,lower)
                 charms=[k for k in potions[1:-1] if k in rows]
                 for i,k in enumerate(charms):
                     slot(k,i+(5-len(charms))/2,body+16,lower)
@@ -354,7 +357,7 @@ class Board(QWidget):
             self.accent(row,self.highlight)
             self.setCursor(Qt.CursorShape.PointingHandCursor if row else Qt.CursorShape.ArrowCursor)
             if self.kind!=GEAR:
-                self.setToolTip((row.entry.title+"\n"+row.state+"  ·  "+row.target) if row else "")
+                self.setToolTip(("  /  ".join(filter(None,names(row.entry)))+"\n"+row.state+"  ·  "+row.target) if row else "")
             self.update()
 
     def leaveEvent(self,event):
@@ -394,70 +397,91 @@ class Board(QWidget):
             self.selected.emit(row)
             self.update()
 
-    def paint_gear(self,p,rect,row):
+    def arrange_list(self,w):
+        self.divider=None
+        self.empty_weapons=[]
+        height=max(44,min(56,(self.height()-34)//max(1,len(self.rows))))
+        for i,row in enumerate(self.rows):
+            self.hit.append((QRectF(2,32+i*height,w,height),row))
+        return 34+44*len(self.rows)
+
+    def paint_line(self,p,rect,row=None):
         x,y,w,h=rect.getRect()
-        cx=x+w/2
+        focus=row is not None and row is self.pick
+        if row and (focus or row is self.hot):
+            p.fillRect(rect,QColor("#3b3124" if focus else "#232729"))
+        p.fillRect(QRectF(x,y+h-1,w,1),QColor("#846844" if focus else "#333638"))
+        wide=w>=575
+        start=40 if wide else 34
+        col=int(w*.275)
+        state=int(w*.61)
+        size=14 if wide else 13
+        if not row:
+            for a,b,title in ((0,col,"Слот"),(col,state,"Цель этапа"),(state,w-48,"Статус"),(w-42,w,"Балл")):
+                write(p,x+a,y,b-a,h,title,GRAY,13)
+            return
+        name,sub=names(row.entry)
+        tone=GOLD if focus else WHITE
+        sprite(p,self.art.icon(row.entry),x+start*.45,y+h/2,start-4)
+        write(p,x+start,y,col-start-4,h,name,tone,size,focus)
+        write(p,x+col,y,state-col-8,h,sub or "—",GOLD if focus else GRAY,size)
+        score=row.rating.score if row.rating and not row.automatic else None
+        status=row.state
+        if row.state==EARLY:status=f"С ур. {row.entry.start}"
+        elif row.state==NEED and score is not None:status="Улучшить"
+        elif row.state==UNKNOWN and score is not None:status="Уточнить"
+        if row.automatic:status+=" ✎"
+        color=COLORS[row.state]
+        write(p,x+state,y,w-state-(118 if wide else 44),h,SYMBOL[row.state]+"  "+status,color,13)
+        if wide and score is not None:
+            p.fillRect(QRectF(x+w-110,y+h/2,58,3),QColor("#44403a"))
+            p.fillRect(QRectF(x+w-110,y+h/2,58*score/100,3),QColor(color))
+        write(p,x+w-42,y,40,h,str(score) if score is not None else "—",tone,size,True,True)
+
+    def paint_gear(self,p,rect,row):
+        if self.ledger:
+            self.paint_line(p,rect,row)
+            return
+        x,y,w,h=rect.getRect()
+        cx,cy=rect.center().toTuple()
         focus=row is self.pick
         hover=row is self.hot
-        edge=GOLD if focus else "#d7a672" if hover else "#775a3c"
-        color=COLORS[row.state]
+        edge=GOLD if focus else "#b69669" if hover else "#63533f"
         name,sub=names(row.entry)
-        if w<132:
-            name=name.replace("Вторая рука","Доп. рука")
-        status=SYMBOL[row.state]+" "+row.state
-        if row.automatic:
-            status+=" ✎"
-        elif row.state in (PLAN,EARLY) and row.entry.start:
-            status=f"С ур. {row.entry.start}"
-        elif row.rating and row.rating.blocked and row.origin:
-            status=row.rating.progress if row.rating.incomplete_plan else "Уточнить"
-        score=row.rating.score if row.rating and not row.automatic else None
-        if score is not None:
-            status=f"{score}/100  ·  "+("Рано" if row.state==EARLY else "Ур. ?" if row.state==UNKNOWN else "Подходит" if row.rating.good else "Улучшить")
-            if QFontMetrics(font(12,True)).horizontalAdvance(status)>w-10:
-                status=f"{SYMBOL[row.state]} {score}/100"
-
-        # Recessed item wells with a fine metallic rim and brighter corner inlays.
         p.save()
         p.setClipRect(rect.adjusted(-1,-1,1,1))
-        fill=QLinearGradient(cx,y,cx,y+h)
-        fill.setColorAt(0,QColor("#572e25" if focus else "#433127" if hover else "#2b211b"))
-        fill.setColorAt(.42,QColor("#2f1518" if focus else "#1e1514" if hover else "#100e0e"))
-        fill.setColorAt(1,QColor("#231114" if focus else "#13100f"))
+        fill=QRadialGradient(cx,cy,max(w,h)*.69)
+        fill.setColorAt(0,QColor("#483526" if focus else "#342e26" if hover else "#2b2926"))
+        fill.setColorAt(1,QColor("#211916" if focus else "#0c0d0f"))
         p.setBrush(fill)
         p.setPen(QPen(QColor(edge),1.5 if focus else 1))
-        p.drawRoundedRect(rect,4,4)
+        p.drawRect(rect)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor("#ad8052" if focus else "#443125"),1))
-        p.drawRoundedRect(rect.adjusted(3,3,-3,-3),2,2)
-        p.setPen(QPen(QColor("#ffdea2" if focus or hover else "#b08a55"),1.2))
-        for a,b in ((1,1),(1,-1),(-1,1),(-1,-1)):
-            u=cx-a*(w/2-3)
-            v=y+h/2-b*(h/2-3)
-            p.drawLine(QPointF(u,v),QPointF(u+9*a,v))
-            p.drawLine(QPointF(u,v),QPointF(u,v+9*b))
-
-        title=14 if w>=133 and h>=115 else 12
-        top=24 if title==14 else 21
-        base=26 if score is not None else 21
-        caption=bool(sub and h>=154 and QFontMetrics(font(12)).horizontalAdvance(sub)<w-12)
-        size=h-top-base-(18 if caption else 0)
-        cy=y+top+size/2
-        halo(p,cx,cy,min(w,max(39,size*.76)),GOLD,(70 if focus else 50)+self.brightness(row))
+        p.setPen(QPen(QColor("#9c7640" if focus else "#090909"),1))
+        p.drawRect(rect.adjusted(3,3,-3,-3))
+        if focus:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(GOLD))
+            for a,b in ((1,1),(1,-1),(-1,1),(-1,-1)):
+                u,v=cx-a*w/2,cy-b*h/2
+                p.drawPolygon([QPointF(u,v),QPointF(u+11*a,v),QPointF(u,v+11*b)])
         icon=self.art.icon(row.entry)
+        caption=h>=145 and (focus or hover or self.filtered)
+        avail=h-18-(33 if caption else 0)
         if not icon.isNull():
-            height=min(icon.height()*1.7,size,(w-18)*icon.height()/icon.width())
-            sprite(p,icon,cx,cy,height*max(1,icon.width()/icon.height()))
+            size=min(avail/icon.height(),(w-16)/icon.width(),1.7)*max(icon.width(),icon.height())
+            halo(p,cx,y+9+avail/2,min(w,avail)*.57,GOLD,14+self.brightness(row))
+            sprite(p,icon,cx,y+9+avail/2,size)
         else:
-            write(p,x+7,cy-11,w-14,22,sub or "◇",GOLD,12,False,True)
-            caption=False
-        write(p,x+5,y+3,w-10,top-3,name,GOLD if focus else WHITE,title,True,True)
+            write(p,x+6,y+6,w-12,avail,sub or name,GOLD,13,False,True)
         if caption:
-            write(p,x+5,y+h-base-18,w-10,18,sub,GOLD,12,False,True)
-        write(p,x+4,y+h-base-1,w-8,19,status,color,12 if w>=98 else 11,True,True)
-        if score is not None:
-            p.fillRect(QRectF(x+11,y+h-8,w-22,3),QColor("#48392d"))
-            p.fillRect(QRectF(x+11,y+h-8,(w-22)*score/100,3),QColor(color))
+            write(p,x+5,y+h-40,w-10,30,name,GOLD,14,True,True)
+        bx=x+w-15
+        by=y+15 if caption else y+h-15
+        p.setBrush(QColor("#111417"))
+        p.setPen(QPen(QColor("#887456"),1))
+        p.drawEllipse(QPointF(bx,by),10,10)
+        write(p,bx-10,by-11,20,20,SYMBOL[row.state],COLORS[row.state],14,True,True)
         p.restore()
 
     def paintEvent(self,event):
@@ -467,22 +491,17 @@ class Board(QWidget):
         if not self.rows:
             write(p,0,45,self.width(),34,"Нет результатов. Измените поиск или фильтр.",GRAY,15,False,True)
         if self.kind==GEAR:
+            if self.ledger and self.rows:self.paint_line(p,QRectF(2,0,self.width()-4,32))
             for rect,key in self.empty_weapons:
+                p.fillRect(rect,QColor("#0e1012"))
                 p.setPen(QPen(QColor("#433326"),1,Qt.PenStyle.DashLine))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(rect,4,4)
+                p.drawRect(rect)
                 name=label(key).split(" / ")[0]
                 write(p,rect.left()+4,rect.top()+4,rect.width()-8,21,name,DIM,12,True,True)
                 write(p,rect.left(),rect.center().y()-35,rect.width(),27,"＋",GOLD,20,False,True)
                 write(p,rect.left(),rect.center().y()-4,rect.width(),22,"Указать вещь",GOLD,12,True,True)
                 write(p,rect.left(),rect.center().y()+18,rect.width(),20,"Нет цели в плане" if not self.filtered else "Скрыто фильтром",DIM,11,False,True)
-            if self.emblem:
-                pt=self.emblem.center()
-                side=min(self.emblem.width(),self.emblem.height())*.65
-                p.save()
-                p.setOpacity(.38*p.opacity())
-                sprite(p,self.crest,pt.x(),pt.y(),side)
-                p.restore()
             if self.divider:
                 x,y,width=self.divider
                 cx=x+width/2
@@ -494,7 +513,8 @@ class Board(QWidget):
         for rect,key,left,parents,supports in self.bands:
             if not rect.intersects(QRectF(event.rect())):
                 continue
-            box(p,rect,"#201b1a","#44372d",9)
+            p.fillRect(rect,QColor("#191d20"))
+            p.fillRect(QRectF(rect.x(),rect.bottom()-1,rect.width(),1),QColor("#3b3d3f"))
             x=rect.x()+left
             y=rect.center().y()
             p.setPen(QPen(QColor("#635042"),1))
@@ -518,9 +538,9 @@ class Board(QWidget):
             hover=row is self.hot
             x,y,w,h=rect.getRect()
             name,sub=names(e)
-            bg="#412323" if focus else "#352823" if hover else "#29211f" if e.parent else "#201b1a"
-            line=GOLD if focus else "#a98154" if hover else "#503d32" if e.parent or e.kind==GEAR else bg
-            box(p,rect,bg,line)
+            bg="#393125" if focus else "#292b2c" if hover else "#191d20"
+            line=GOLD if focus else "#a98154" if hover else bg
+            box(p,rect,bg,line,0)
             state=SYMBOL[row.state]+"  "+row.state+("  ✎" if row.automatic else "")
             if row.state==PLAN and e.start:
                 state=f"С ур. {e.start}"
@@ -542,8 +562,18 @@ class Board(QWidget):
                     sprite(p,self.art.icon(e),cx,center,52)
                     dx=78
                 size=13 if e.parent else 15
-                write(p,x+dx,center-32,w-dx-5,23,name,WHITE,size,True)
-                write(p,x+dx,center-9,w-dx-5,18,sub or ("Поддержка" if e.parent else "Навык"),GRAY,12)
+                available=w-dx-5
+                metrics=QFontMetrics(font(size,True))
+                if metrics.horizontalAdvance(name)>available and " " in name:
+                    lines=name.split()
+                    first=lines.pop(0)
+                    while len(lines)>1 and metrics.horizontalAdvance(first+" "+lines[0])<=available:
+                        first+=" "+lines.pop(0)
+                    write(p,x+dx,center-33,available,21,first,WHITE,size,True)
+                    write(p,x+dx,center-12,available,21," ".join(lines),WHITE,size,True)
+                else:
+                    write(p,x+dx,center-32,available,23,name,WHITE,size,True)
+                    write(p,x+dx,center-9,available,18,sub or ("Поддержка" if e.parent else "Навык"),GRAY,12)
                 write(p,x+dx,center+12,w-dx-5,19,state,color,12,True)
         p.end()
 
@@ -608,7 +638,7 @@ class TreeProgress(QWidget):
         write(p,1,0,w-55,20,f"Узлы этапа    {self.n} / {self.total}",WHITE,13,True)
         write(p,w-48,0,48,20,f"{self.end:.0%}",MINT if self.n else GOLD,13,True,True)
         x=6+(w-12)*self.value()
-        box(p,QRectF(5,24,w-10,6),"#2d2421","#654c34",3)
+        box(p,QRectF(5,24,w-10,6),"#282726","#654c34",0)
         if self.end or self.fill.remaining:
             g=QLinearGradient(6,0,w-6,0)
             g.setColorAt(0,QColor("#5f9b72"))
@@ -645,6 +675,7 @@ class PassiveMap(QWidget):
         self.auto=True
         self.back=None
         self.duelist=False
+        self.initial_branch=False
         self.grid=defaultdict(list)
         self.namespace=None
         self.editing=False
@@ -729,10 +760,11 @@ class PassiveMap(QWidget):
             v=NODES[k]
             self.near.update(str(n) for n in v.get("in",[])+v.get("out",[]) if "x" in NODES.get(str(n),{}))
         if changed and (not self.editing or self.auto):
-            self.fit()
+            self.fit(initial=True)
         self.update()
 
-    def fit(self):
+    def fit(self,initial=False):
+        self.initial_branch=initial
         self.target=None
         self.camera.reset()
         self.auto=True
@@ -742,11 +774,18 @@ class PassiveMap(QWidget):
         ys=[NODES[k]["y"] for k in self.keys]
         self.scale=min(.42,(self.width()-80)/(max(xs)-min(xs)+1),(self.height()-76)/(max(ys)-min(ys)+1))
         self.shift=QPointF(self.width()/2,self.height()/2)-QPointF((max(xs)+min(xs))/2,(max(ys)+min(ys))/2)*self.scale
+        # Small windows open on a readable branch. Explicit overview always fits all nodes.
+        if initial and self.height()<400 and self.scale<.14 and not self.editing and self.pick:
+            key=HASH.get(self.pick.entry.key)
+            if key in self.keys:
+                self.scale=.14
+                node=NODES[key]
+                self.shift=QPointF(self.width()/2,self.height()/2)-QPointF(node["x"],node["y"])*self.scale
         self.update()
 
     def resizeEvent(self,event):
         if self.auto:
-            self.fit()
+            self.fit(initial=self.initial_branch)
 
     def pos(self,k):
         v=NODES[k]
@@ -868,13 +907,13 @@ class PassiveMap(QWidget):
     def paintEvent(self,event):
         p=QPainter(self)
         p.setRenderHints(QPainter.RenderHint.Antialiasing|QPainter.RenderHint.SmoothPixmapTransform)
-        p.fillRect(self.rect(),QColor("#100d0d"))
-        halo(p,self.width()*.5,self.height()*.48,max(self.width(),self.height())*.6,"#573629",80)
+        p.fillRect(self.rect(),QColor("#0d1116"))
+        halo(p,self.width()*.5,self.height()*.48,max(self.width(),self.height())*.6,"#27333c",80)
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self.duelist:
             if self.back is None:
                 self.back=QPixmap(str(ART/"background-duelist.webp")).copy(0,0,1500,1500)
-            p.setOpacity(.19)
+            p.setOpacity(.10)
             sprite(p,self.back,self.width()/2,self.height()/2,max(self.width(),self.height()))
             p.setOpacity(1)
         if not self.keys:
@@ -970,7 +1009,7 @@ class PassiveMap(QWidget):
                 p.setPen(QPen(QColor(WHITE),1.6))
                 p.drawEllipse(pos,r+5,r+5)
             p.setPen(QPen(QColor(tone),1.2 if r<8 else 2))
-            p.setBrush(QColor("#181314"))
+            p.setBrush(QColor("#17191b"))
             p.drawEllipse(pos,r,r)
             if r>=3:
                 clip=QPainterPath()

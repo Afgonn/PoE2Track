@@ -118,6 +118,7 @@ class Session:
         self.find_y=5
         self.find_screen=-1
         self.weapon_set=1
+        self.gear_list=False
         self.hud_options={}
         self.observed={}
         self.marks={}
@@ -144,6 +145,7 @@ class Session:
                 self.catalog_auto=cfg.get("catalog_auto") is True
                 self.release_auto=cfg.get("release_auto",True) is True
                 self.animations=cfg.get("animations") is not False
+                self.gear_list=cfg.get("gear_list") is True
                 self.quick=bool(cfg.get("quick",False))
                 for key,low,high in (("find_opacity",35,100),("find_seconds",2,20),
                                      ("find_x",0,100),("find_y",0,100),("find_screen",-1,99),("weapon_set",1,3)):
@@ -201,7 +203,7 @@ class Session:
             return
         cfg=dict(build="" if self.empty else str(self.goal.path),stage=self.stage,library=self.library,catalog_auto=self.catalog_auto,release_auto=self.release_auto,animations=self.animations,quick=self.quick,demo_selected=self.demo,
                  find_opacity=self.find_opacity,find_seconds=self.find_seconds,find_x=self.find_x,find_y=self.find_y,
-                 find_screen=self.find_screen,weapon_set=self.weapon_set,equipment=self._equipment,
+                 find_screen=self.find_screen,weapon_set=self.weapon_set,gear_list=self.gear_list,equipment=self._equipment,
                  name=self.name,log=str(self.log.path) if self.log else "",marks=self.marks,main_choices=self.main_choices,hud=self.hud_options,
                  hero=str(self.hero.path) if self.hero else "")
         self.config.parent.mkdir(parents=True,exist_ok=True)

@@ -8,11 +8,11 @@ from modifiers import russian, normalized_mod, ROLL_LIMITS
 from model import EARLY
 from visuals import item_name, font
 
-GOLD="#ecd18b"
+GOLD="#e4c28a"
 GREEN="#7ee2b0"
 BLUE="#aaaaff"
-MUTED="#b6a997"
-WHITE="#efe8da"
+MUTED="#b4b6b5"
+WHITE="#f1ede4"
 ORANGE="#efa66b"
 TINT={"Редкий":"#ffdf78","Волшебный":"#aaaaff","Уникальный":"#e79150","Обычный":"#e4ddd0"}
 FLAGS=(Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.FramelessWindowHint |
@@ -133,7 +133,7 @@ class ItemCard(QWidget):
         p=QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w,h=self.width(),self.height()
-        p.fillRect(self.rect(),QColor("#09090c"))
+        p.fillRect(self.rect(),QColor("#0e1114"))
         tint=QColor(self.tint)
         faded=QColor(self.tint)
         faded.setAlpha(96)
@@ -141,7 +141,7 @@ class ItemCard(QWidget):
         p.drawRect(3,3,w-7,h-7)
         g=QLinearGradient(0,0,0,53)
         g.setColorAt(0,tint.darker(320))
-        g.setColorAt(1,QColor("#100e0d"))
+        g.setColorAt(1,QColor("#14171a"))
         p.fillRect(4,4,w-8,47,g)
         p.setPen(QPen(tint,1))
         p.drawRect(0,0,w-1,h-1)
