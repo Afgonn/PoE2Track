@@ -33,7 +33,7 @@ from modifiers import TERMS
 from session import Session,PRESETS,DEMO,APP_DIR,CONFIG
 from guide import find_client_log,PLAN,NEW,REVISED,GUIDE,save_stage,check_find
 from sources import link_key, pob
-from build_library import canonical, downloaded, matching_update
+from build_library import canonical, downloaded, file_hands, matching_update, priority_hands
 from session import now
 from modifiers import russian,translated
 from visuals import Board,PassiveMap,TreeProgress,PageTransition,Art,names,item_name,COLORS,WHITE,GOLD,GRAY,MINT,NODES,ALIASES,SYMBOL
@@ -845,12 +845,17 @@ class Window(QWidget):
         gear_counts=Counter(r.state for r in active if r.entry.kind==GEAR)
         self.set_strip.setVisible(self.kind==GEAR)
         third=self.kind==GEAR and s.weapon_set==3
-        self.third_btn.setVisible(third and not any(e.kind==GEAR and e.key in ("Weapon3","Offhand3") and not e.source for e in s.build.entries))
+        self.third_btn.setVisible(third and not file_hands(s.build) and not s.empty)
         if third:
             hands=[r.entry for r in active if HAND_SETS.get(r.entry.key)==3 and not r.outside]
             if not hands or any(e.source for e in hands):
-                note="Набор III дополнен по гайду и снимку Mobalytics." if hands else "В файле нет оружия III. Отображается общая экипировка."
-                if s.extra_hands() and any(e.source for e in hands):note="Набор III указан вручную для этого этапа."
+                note="В файле нет оружия III. Вставьте список из гайда через «Цели III»."
+                if hands:
+                    note="Набор III  ·  "+str(next(e.source for e in hands if e.source))+"  ·  Снимок"
+                elif file_hands(s.build):
+                    note="В файле нет активных целей III на этом уровне."
+                elif s.extra_hands(include_stale=True):
+                    note="Билд обновлён. Прежние цели III отключены. Сверьте их через «Цели III»."
                 self.notice.setText(note)
                 self.notice.setToolTip(note)
                 self.notice.show()
@@ -1642,19 +1647,66 @@ class Window(QWidget):
         self.execute(d,use_code)
 
     def edit_hands(self):
-        d,box=self.dialog("Цели набора III")
-        box.addWidget(text("В экспорте нет третьей пары. Введите точные названия уникальных предметов из гайда. Надетые вещи и исходный файл останутся прежними.",14,WHITE,False,True))
+        s=self.s
+        revision=s.hand_revision()
+        d,box=self.dialog("Набор III  ·  "+s.stage_label(s.stage))
+        box.addWidget(text("1. Откройте гайд и выберите нужный этап в разделе Equipment.\n2. Под картинкой экипировки нажмите Expand Priority.\n3. Нажмите Ctrl+A, затем Ctrl+C и вернитесь сюда.",14,WHITE,False,True))
+        box.addWidget(text("Ищем строки вида «Main Hand ∙ Set3» или «Off Hand ∙ Set3» и название под ними.",13,GRAY,False,True))
+        row=layout(h=True)
+        box.addLayout(row)
+        url=canonical(s.goal.data)
+        if url:
+            row.addWidget(button("Открыть гайд",lambda:QDesktopServices.openUrl(QUrl(url+"?weaponSet=set3"))))
+        row.addWidget(button("Вставить список",lambda:paste(QApplication.clipboard().text())),1)
+        status=text("",13,MINT,False,True)
+        box.addWidget(status)
         fields=[]
-        saved=self.s.extra_hands() or {}
+        saved=s.extra_hands() or {}
+        previous=s.extra_hands(include_stale=True)
+        copied=bool(saved.get("copied"))
+        if previous and not saved:
+            status.setText("Прежние цели отключены. Проверьте их перед повторным сохранением.")
+            row.addWidget(button("Вернуть прежние",lambda:fill((previous.get("Weapon3",""),previous.get("Offhand3","")),bool(previous.get("copied"))),"flat"))
+            box.addWidget(text("Было   "+(previous["Weapon3"] or "—")+"   /   "+(previous["Offhand3"] or "—"),13,GRAY,False,True))
+        else:
+            status.setText("Проверьте названия перед сохранением. Пустая рука останется без цели.")
         for key,label in (("Weapon3","Оружие III"),("Offhand3","Вторая рука III")):
             box.addWidget(text(label,14,GOLD,True))
             field=QLineEdit(saved.get(key,""))
             field.setMaxLength(100)
-            field.setPlaceholderText("Название на английском")
+            field.setPlaceholderText("Вручную — название уникального предмета")
             box.addWidget(field)
             fields.append(field)
-        box.addWidget(text("Чтобы сбросить локальные цели, очистите оба поля и сохраните.",13,GRAY,False,True))
-        box.addWidget(button("Сохранить цели",lambda:self.execute(d,lambda:self.s.set_hands(*(x.text().strip() for x in fields))),"primary"))
+        def duplicate():
+            name=next(x.text().strip() for x in fields if x.text().strip())
+            fill((name,name),copied)
+        both=button("В обе руки",duplicate)
+        box.addWidget(both)
+        def edited():
+            both.setVisible(sum(bool(x.text().strip()) for x in fields)==1)
+            apply.setEnabled(True)
+        def fill(pair,from_list):
+            nonlocal copied
+            copied=from_list
+            for field,value in zip(fields,pair):field.setText(value)
+            edited()
+            status.setText("Проверьте обе руки." if all(pair) else "Есть одна цель. Если на картинке два одинаковых предмета, нажмите «В обе руки». Пустой слот сохранится без цели.")
+        def paste(raw):
+            try:fill(priority_hands(raw),True)
+            except ValueError as exc:
+                status.setText(str(exc))
+                apply.setEnabled(False)
+                both.hide()
+        def save():
+            if revision!=s.hand_revision():
+                raise ValueError("Этап изменился. Откройте цели заново.")
+            pair=tuple(x.text().strip() for x in fields)
+            s.set_hands(*pair,copied=copied)
+        box.addWidget(text("Снимок действует до обновления файла. Чтобы убрать цели, очистите оба поля и сохраните.",13,GRAY,False,True))
+        apply=button("Сохранить цели",lambda:self.execute(d,save),"primary")
+        box.addWidget(apply)
+        for field in fields:field.textEdited.connect(edited)
+        edited()
         d.exec()
 
     def library_dialog(self):
@@ -1745,7 +1797,7 @@ class Window(QWidget):
         box.addLayout(row)
         row.addWidget(button("Открыть гайд",lambda:QDesktopServices.openUrl(QUrl(url))))
         row.addWidget(button("Выбрать файл…",manual))
-        box.addWidget(text("Исходный файл останется на диске. Сохраняются совпадающие этапы и отметки. Если этап удалён, откроется первый.",13,GRAY,False,True))
+        box.addWidget(text("Исходный файл и отметки совпадающих этапов сохранятся. Локальные цели III отключатся до сверки с гайдом.",13,GRAY,False,True))
         start=time.time_ns()
         timer.timeout.connect(scan)
         if downloads:timer.start(1500)

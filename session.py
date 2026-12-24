@@ -11,7 +11,7 @@ from model import GEAR, SKILL, TREE, KINDS, OK, NEED, EXTRA, ABSENT, FIT, Source
 from sources import Watch, Log, load, pob, pob_item, link_key, clipboard_item_text
 from guide import decorate, CLASSES
 from build_profile import profile
-from build_library import canonical, matching_update, stage_key, with_hands
+from build_library import canonical, file_hands, matching_update, stage_key, with_hands
 
 FLASH, BLEED, DEMO = ROOT/"builds/flash.zip", ROOT/"builds/bleed.zip", ROOT/"demo.xml"
 PRESETS = {FLASH:"Flash Step Eviscerate",BLEED:"Explosive Bleed"}
@@ -417,12 +417,18 @@ class Session:
         self.rebuild()
         self.save()
 
-    def extra_hands(self):
-        record=self.books.get(str(self.goal.path),{})
-        return record.get("hands",{}).get(fingerprint(self.stage_scope(self.stage)))
+    def hand_revision(self):
+        # A re-download may have identical .build bytes even if the website changed.
+        return fingerprint((str(self.goal.path),self.goal.signature,self.stage_scope(self.stage)))
 
-    def set_hands(self,main,off):
-        if any(e.kind==GEAR and e.key in ("Weapon3","Offhand3") and not e.source for e in self.build.entries):
+    def extra_hands(self,*,include_stale=False):
+        record=self.books.get(str(self.goal.path),{})
+        saved=record.get("hands",{}).get(fingerprint(self.stage_scope(self.stage)))
+        if saved and (include_stale or saved.get("revision")==self.hand_revision()):
+            return saved
+
+    def set_hands(self,main,off,*,copied=False):
+        if file_hands(self.build):
             raise ValueError("Набор III уже есть в файле.")
         self.remember()
         old=self.books.copy()
@@ -431,7 +437,8 @@ class Session:
         hands=book.get("hands",{}).copy()
         key=fingerprint(self.stage_scope(self.stage))
         if main or off:
-            hands[key]=dict(Weapon3=main,Offhand3=off,time=now("Вручную").time)
+            hands[key]=dict(Weapon3=main,Offhand3=off,time=now("Вручную").time,
+                            copied=copied,revision=self.hand_revision())
         else:hands.pop(key,None)
         self.books[path]=dict(book,hands=hands)
         try:self.change()

@@ -39,6 +39,7 @@ class Entry:
     rarity: str = ""
     item_class: str = ""
     display_name: str = ""
+    name_only: bool = False
 
     @property
     def identity(self):
@@ -109,7 +110,10 @@ def compare_item(goal, have):
     summary = []
     if goal.unique or goal.item:
         name = goal.unique or goal.item
-        checks.append(bool(have and name.casefold() == (have.unique if goal.unique else have.item).casefold()))
+        if goal.name_only:
+            checks.append(bool(have and name.casefold() in (have.unique.casefold(),have.item.casefold())))
+        else:
+            checks.append(bool(have and name.casefold() == (have.unique if goal.unique else have.item).casefold()))
         summary.append(("✓ " if checks[-1] else "– ") + name)
     observed=observations(have.mods) if have else {}
     for mod in goal.mods:
