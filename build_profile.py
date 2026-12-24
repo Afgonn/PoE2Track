@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 import re
-from catalog import ROOT, TREE, HASH, label, MOD_INDEX
+from catalog import ROOT, TREE, HASH, label, MOD_INDEX, in_set
 from catalog_updates import template
 from modifiers import normalized_mod, TERMS
 
@@ -93,6 +93,7 @@ class Profile:
     confidence:str
     unique_counts:dict
     stage_count:int
+    shared:tuple=()
 
     @property
     def title(self):
@@ -106,9 +107,12 @@ class Profile:
 def names_for(tags):
     return ", ".join(NAMES[k] for k in NAMES if k in tags) or "мало данных"
 
-def profile(stage,level=None,stages=(),choice=""):
+def profile(stage,level=None,stages=(),choice="",weapon_set=None):
     from model import SKILL,GEAR,TREE as PASSIVE
     active=[e for e in stage.entries if level is None or e.start<=level<=e.end]
+    if weapon_set:
+        active=[e for e in active if (e.kind!=GEAR or in_set(e.key,weapon_set))
+                and (e.kind!=PASSIVE or e.weapon in (0,weapon_set))]
     choices=tuple(dict.fromkeys(e.key for e in active if e.kind==SKILL and not e.parent))
     supports=defaultdict(set)
     sources=defaultdict(set)
@@ -193,6 +197,11 @@ def priority(slot,key,p):
     if slot=="Boots1" and key=="#% increased movement speed":return 4,"Скорость на сапогах"
     evidence=traits(key)
     tags=p.tags
+    for shared_key,needed,other,target in p.shared:
+        if shared_key==key:
+            info=f"Другие слоты дают {other:g} из {target:g} по плану комплекта"
+            if needed<=0:return 1,info+" · цель уже покрыта"
+            return 4,info+f" · осталось {needed:g}"
     if "resistance" in key:
         return 2,"Проверьте сопротивления на всём комплекте"
     if "level of all" in key and "skills" in key:
@@ -219,6 +228,7 @@ def priority(slot,key,p):
         if "elemental damage" in key and tags&{"cold","lightning","fire"} and "minion" not in tags:
             return 4,"Стихийный урон основного навыка"
         if spell_only and "spell" in tags:return 4,"Основной навык • чары"
+        if "attack speed" in key and "bleed" in tags:return 2,"Скорость помогает наносить удары, сила кровотечения зависит от физического урона удара"
         if "attack speed" in key and "attack" in tags:return 4,"Основной навык • атака"
         if attack_only and "attack" in tags and "physical" in evidence and weapon and not tags&DAMAGE:
             return 4,"Физический урон оружия для атак"

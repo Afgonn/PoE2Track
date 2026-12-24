@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 import re
 from catalog import label, HASH, CURRENT
-from equipment import Rating,evaluate,observations
+from equipment import Rating,evaluate,observations,shared_profiles
 from build_profile import profile,target_stat
 
 SKILL, GEAR, TREE = "Камни", "Экипировка", "Пассивки"
@@ -123,6 +123,8 @@ def compare_item(goal, have):
 
 def compare(hero, goal, analysis=None):
     analysis=analysis or profile(goal,hero.level)
+    contextual=shared_profiles(analysis,(e for e in goal.entries if e.kind==GEAR),
+                              {e.key:e for e in hero.entries if e.kind==GEAR},hero.level)
     pool = {e.identity:e for e in hero.entries}
     for x in hero.entries:
         for variant in x.variants:
@@ -151,7 +153,7 @@ def compare(hero, goal, analysis=None):
         detail = e.note
         rating=None
         if e.kind == GEAR:
-            rating=evaluate(e,have,analysis)
+            rating=evaluate(e,have,contextual.get(e.key,analysis))
             checks, notes = compare_item(e, have)
             state = (OK if all(checks) else NEED) if checks else UNKNOWN
             actual = ((have.unique or have.item or ("База не определена" if have.partial else "Предмет")) if have else "Нет")

@@ -81,6 +81,7 @@ SLOTS = {
 POB_SLOT = {v[1]:k for k,v in SLOTS.items()}
 # A local third pair is useful even when the planner has not exported it.
 SLOTS.update(Weapon3=("Оружие III","Main hand III"),Offhand3=("Вторая рука III","Off hand III"))
+POB_SLOT.update({"Main hand III":"Weapon3","Off hand III":"Offhand3"})
 HAND_SETS={prefix+str(i):i for prefix in ("Weapon","Offhand") for i in (1,2,3)}
 
 

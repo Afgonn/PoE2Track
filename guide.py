@@ -125,7 +125,7 @@ def check_find(raw,rows,selected=None,*,details=False,weapon_set=None,options=No
     key=next((k for k,variants in CLASSES.items() if item_class.replace("-"," ") in variants),None)
     by_name=[r for r in targets if (r.entry.unique or r.entry.item or (r.entry.note.splitlines() or [""])[0]).casefold() in choices]
     candidates=[r for r in targets if r.entry.key.startswith(key) or
-                (key=="Weapon" and r.entry.key.startswith("Offhand") and r.entry.item)] if key else by_name
+                (key=="Weapon" and r.entry.key.startswith("Offhand") and (r.entry.item or r in by_name))] if key else by_name
     if not candidates and not key and not item_class and selected and selected in targets:
         candidates=[selected]
     # The interactive comparison can record a known slot even without a goal.

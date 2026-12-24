@@ -1,6 +1,7 @@
 """Desktop surface styles and reusable navigation for PoE2Track."""
 import re
 from html import escape
+from modifiers import russian
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QPixmap, QPainter, QIcon, QPen, QColor, QLinearGradient, QPolygonF
 from PySide6.QtWidgets import QPushButton, QSizePolicy
@@ -153,21 +154,47 @@ class Portrait(RailButton):
         p.drawPolyline(QPolygonF([QPointF(x-5,h-28),QPointF(x,h-23),QPointF(x+5,h-28)]))
 
 
-def comparison_table(affixes):
-    """Compact only the formats the existing comparison can express unambiguously."""
-    def cells(values,color):
-        return "<tr>"+"".join(
-            f'<td align="{align}" style="color:{color};border-bottom:1px solid #393a39">{escape(value)}</td>'
-            for align,value in zip(("left","right","right"),values))+"</tr>"
-    rows=[]
-    for affix in affixes:
-        line=affix.comparison
-        m=re.fullmatch(r"([+-]?\d+(?:[.–]\d+)?%?)(?: → ([+-]?\d+(?:[.–]\d+)?%?))? (.+)",line)
-        if not m or "→" in m[3] or not affix.weight:
-            return ""
-        stat=m[3]
-        rows.append(cells((stat[:1].upper()+stat[1:],m[1] if affix.found else "—",m[2] or m[1]),
-                          MINT if affix.met else GOLD if affix.found else WHITE))
-    if not rows:return ""
-    return ('<table width="100%" cellspacing="0" cellpadding="6" style="border-collapse:collapse">'
-            +cells(("Свойство","Надето","Цель"),GRAY)+"".join(rows)+"</table>")
+def gear_summary(grade,have):
+    """One visible row per goal. Detailed evidence goes below the disclosure."""
+    def heading(title,count,color):
+        return (f'<p style="margin:14px 0 4px;color:{color};font-size:13px;font-weight:600">'
+                +escape(title)+(f"   ·   {count}" if count else "")+"</p>")
+    def row(a,lead=False):
+        description=a.comparison if have else russian(a.target)
+        # Keep the units and both values together. Some translated stats begin with a number.
+        m=re.fullmatch(r"([+-]?\d+(?:[.–]\d+)?%?(?: → [+-]?\d+(?:[.–]\d+)?%?)?) (.+)",description)
+        if m and "→" not in m[2]:
+            name=m[2]
+            if name.startswith("урона от "):name="урон от "+name.removeprefix("урона от ")
+            if name in ("увеличение физического урона","увеличение скорости атаки"):name=name.removeprefix("увеличение ")
+            name={"физического урона":"Физический урон","скорости атаки":"Скорость атаки",
+                  "к уровню всех умений ближнего боя":"Уровень умений ближнего боя",
+                  "к максимуму свирепости":"Максимум свирепости"}.get(name,name)
+            if a.met and " → " in m[1]:
+                value,target=m[1].split(" → ")
+                description=f"{name[:1].upper()+name[1:]}   {value}   (цель {target})"
+            elif not name.startswith(("к ","ко ")):description=name[:1].upper()+name[1:]+"   "+m[1]
+        icon="✓" if a.met else "↑" if a.found else "+" if have else "•"
+        color=MINT if a.met else GOLD if lead else WHITE
+        return (f'<tr><td width="20" style="color:{color}">{icon}</td>'
+                +f'<td style="color:{color}">'+escape(description)+'</td></tr>')
+    complete=bool(have and not have.partial and (not grade.blocked or grade.incomplete_plan))
+    first=grade.next_affix if complete else None
+    parts=[]
+    if complete:
+        groups=[("Улучшить в первую очередь",GOLD,[first] if first else []),
+                ("Ещё не найдено" if first and not first.found else "Не найдено на вещи","#f2bb94",[a for a in grade.affixes if a.weight and not a.found and a is not first]),
+                ("Ниже цели",GOLD,[a for a in grade.affixes if a.weight and a.found and not a.met and a is not first]),
+                ("Уже есть",MINT,[a for a in grade.affixes if a.met])]
+    else:
+        groups=[(label,GOLD if w==4 else WHITE,[a for a in grade.affixes if a.weight==w])
+                for w,label in [(4,"Главные свойства"),(2,"Полезно"),(1,"Дополнительно")]]
+    groups.append(("Проверить вручную",GRAY,[a for a in grade.affixes if not a.weight]))
+    for label,tone,affixes in groups:
+        if not affixes:continue
+        lead=affixes[0] is first
+        if lead:label="Сначала улучшить" if first.found else "Сначала найти"
+        parts.append(heading(label,len(affixes) if not lead else 0,tone))
+        parts.append('<table width="100%" cellspacing="0" cellpadding="3">'+
+                     "".join(row(a,lead) for a in affixes)+"</table>")
+    return "".join(parts)

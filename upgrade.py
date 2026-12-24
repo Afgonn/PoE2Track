@@ -95,6 +95,15 @@ def _read(item):
     return numeric, sorted(unknown), req
 
 
+def physical_dps(item):
+    if not item or item.partial:return None
+    values=_read(item)[0]
+    damage=values.get("физический урон оружия",())
+    aps=values.get("атак в секунду",())
+    if len(damage)==2 and len(aps)==1 and 0<=damage[0]<=damage[1] and aps[0]>0:
+        return sum(damage)*.5*aps[0]
+
+
 def _description(key, before, after):
     template = TERMS.get(key, key)
     name = _LABELS.get(key)
@@ -164,6 +173,13 @@ def advice(row, equipped, candidate, report, level=None):
     weights = {target_stat(a.target)[0]:a.weight for a in report.affixes} if report else {}
     changes,risk = _compare(before,after,weights,partial or not before or not after)
     direction = _direction(before,after,weights)
+    dps_warning=""
+    if plan.key.startswith(("Weapon","Offhand")):
+        a,b=physical_dps(equipped),physical_dps(candidate)
+        if a and b and round(a,1)!=round(b,1):
+            changes=(f"{'↑' if b>a else '↓'}  Физ. DPS оружия   {a:.1f} → {b:.1f}",*changes[:3])
+            if report and old and report.score is not None and old.score is not None and (b-a)*(report.score-old.score)<0:
+                dps_warning=f"Физ. DPS {a:.1f} → {b:.1f}. Сверьте тип урона основного навыка."
 
     def caution(title,reason):
         return Advice(title,reason,"caution",changes)
@@ -222,6 +238,11 @@ def advice(row, equipped, candidate, report, level=None):
             return limited("Неясна часть целей","Сверьте нераспознанные цели с описанием билда.")
         label="надетой вещи" if not old or old.score is None else "находки"
         return limited("Сверьте свойства",f"Не удалось оценить все свойства {label}. Проверьте их в игре.")
+    if report.guide and "bleed" in report.guide.tags and plan.key.startswith(("Weapon","Offhand")):
+        hit="физический урон оружия"
+        if hit in before and hit in after and sum(after[hit])<sum(before[hit]) and report.score>=old.score:
+            return caution("Слабее физический удар","Для кровотечения важен физический урон удара. Сверьте его до замены.")
+    if dps_warning:return caution("Баллы и урон расходятся",dps_warning)
     if report.score<old.score:
         return Advice("Оставьте надетую","Надетая вещь ближе к целям этапа.","worse",changes)
     if risk:

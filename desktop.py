@@ -27,17 +27,18 @@ from item_card import ItemCard, item_lines
 from loot_actions import LootActions, WIDTH
 from session import QuickChange
 from comparison_card import ComparisonCard, Comparison
-from upgrade import Advice, advice
+from upgrade import Advice, advice, physical_dps
 from build_profile import names_for, profile as analyze_stage, target_stat, effect_kind
 from modifiers import TERMS
 from session import Session,PRESETS,DEMO,APP_DIR,CONFIG
 from guide import find_client_log,PLAN,NEW,REVISED,GUIDE,save_stage,check_find
 from sources import link_key, pob
+from build_library import canonical, downloaded, matching_update
 from session import now
 from modifiers import russian,translated
 from visuals import Board,PassiveMap,TreeProgress,PageTransition,Art,names,item_name,COLORS,WHITE,GOLD,GRAY,MINT,NODES,ALIASES,SYMBOL
 
-from theme import STYLE, Portrait, RailButton, glyph, comparison_table
+from theme import STYLE, Portrait, RailButton, glyph, gear_summary
 
 
 def layout(parent=None,h=False,pad=0,gap=8):
@@ -438,7 +439,7 @@ class Window(QWidget):
         self.stage.view().setMinimumWidth(295)
         self.stage.currentIndexChanged.connect(self.change_stage)
         phases.addWidget(self.stage)
-        choose=button("Выбрать билд",self.import_build,"flat")
+        choose=button("Мои билды",self.library_dialog,"flat")
         choose.setFixedHeight(37)
         phases.addWidget(choose)
         self.analysis_button=button("Разбор билда",self.explain_build,"flat")
@@ -460,6 +461,8 @@ class Window(QWidget):
         self.section=text()
         self.section.setStyleSheet("font:26px Constantia;color:#f4ead7")
         bar.addWidget(self.section,1)
+        self.third_btn=button("Цели III…",self.edit_hands,"flat")
+        bar.addWidget(self.third_btn)
         self.views=[]
         for i,name in enumerate(("Инвентарь","Список")):
             b=button(name,lambda i=i:self.change_view(bool(i)),"mode")
@@ -581,6 +584,8 @@ class Window(QWidget):
         self.manage_slot.setToolTip("Сохранить параметры вещи с помощью Ctrl+C или убрать её из трекера")
         right.addWidget(self.manage_slot)
         self.details=QTextBrowser()
+        self.expanded=False
+        self.details.anchorClicked.connect(self.toggle_details)
         self.details.setOpenLinks(False)
         self.details.setOpenExternalLinks(False)
         self.details.setMinimumWidth(0)
@@ -642,6 +647,8 @@ class Window(QWidget):
         box.addWidget(text("Файлы .build, ZIP и PoB2  ·  Для нового гайда понадобится экспорт с сайта.",13,GRAY,False,True))
         self.start_error=text("",13,GOLD,False,True)
         box.addWidget(self.start_error)
+        self.saved_builds=button("Мои билды",self.library_dialog)
+        box.addWidget(self.saved_builds)
         box.addWidget(button("Перенести вещи и настройки из local.json…",self.migrate,"flat"))
         page.addStretch()
 
@@ -663,6 +670,7 @@ class Window(QWidget):
         if self.pending_gear and not self.pending_gear.current(s):self.dismiss_result()
         self.dashboard.setVisible(not s.empty)
         self.landing.setVisible(s.empty)
+        self.saved_builds.setVisible(bool(s.books))
         self.toggle_btn.setEnabled(not s.empty)
         self.start_error.setText(s.initial_error or s.problem)
         self.start_error.setVisible(bool(self.start_error.text()))
@@ -743,7 +751,7 @@ class Window(QWidget):
         self.west.setContentsMargins(margin,10 if low else 20,margin,10)
         self.west.setSpacing(6 if low else 12)
         self.search.setPlaceholderText("Поиск RU / EN" if narrow else "Поиск RU / EN   ·   Ctrl+F")
-        self.stage.setFixedWidth(140 if narrow else 196)
+        self.stage.setFixedWidth(145 if narrow else 241)
 
     def resizeEvent(self,event):
         self.resize_panels()
@@ -800,6 +808,7 @@ class Window(QWidget):
         except OSError as exc:
             self.s.weapon_set=old
             QMessageBox.warning(self,"Не удалось сохранить набор",str(exc))
+        self.s.rebuild()
         self.dismiss_result()
         self.pick=None
         self.scroll.verticalScrollBar().setValue(0)
@@ -835,6 +844,16 @@ class Window(QWidget):
         active=[r for r in s.rows if r.entry.kind!=GEAR or in_set(r.entry.key,s.weapon_set)]
         gear_counts=Counter(r.state for r in active if r.entry.kind==GEAR)
         self.set_strip.setVisible(self.kind==GEAR)
+        third=self.kind==GEAR and s.weapon_set==3
+        self.third_btn.setVisible(third and not any(e.kind==GEAR and e.key in ("Weapon3","Offhand3") and not e.source for e in s.build.entries))
+        if third:
+            hands=[r.entry for r in active if HAND_SETS.get(r.entry.key)==3 and not r.outside]
+            if not hands or any(e.source for e in hands):
+                note="Набор III дополнен по гайду и снимку Mobalytics." if hands else "В файле нет оружия III. Отображается общая экипировка."
+                if s.extra_hands() and any(e.source for e in hands):note="Набор III указан вручную для этого этапа."
+                self.notice.setText(note)
+                self.notice.setToolTip(note)
+                self.notice.show()
         for i,b in enumerate(self.set_buttons,1):
             b.setChecked(i==s.weapon_set)
             hands=[r for r in s.rows if HAND_SETS.get(r.entry.key)==i and not r.outside]
@@ -1006,7 +1025,16 @@ class Window(QWidget):
         if selected in actions:self.mark(*actions[selected])
         menu.deleteLater()
 
+    def toggle_details(self,url):
+        if url.toString()!="details" or not self.pick:return
+        scroll=self.details.verticalScrollBar()
+        pos=scroll.value()
+        self.expanded=not self.expanded
+        self.select(self.pick)
+        scroll.setValue(pos)
+
     def select(self,row):
+        if not row or self.pick is not row:self.expanded=False
         self.pick=row
         self.side_heading.setText(names(row.entry)[0] if row and self.kind==GEAR else "Статус")
         self.side_heading.setToolTip("ПКМ по позиции для быстрой смены статуса")
@@ -1047,7 +1075,7 @@ class Window(QWidget):
             self.subject.setText(actual or sub or title)
             subtitle="Цель этапа"
             if have:
-                subtitle=have.item if have.item and have.item!=actual else "Цель этапа  ·  "+(sub or title)
+                subtitle=have.item if have.item and have.item!=actual else "На персонаже"
             self.alt.setText(subtitle)
         match={NEED:"Не хватает",OK:"Совпадает",FIT:"Подходит",ABSENT:"Нет у персонажа",EARLY:f"Рано  ·  с уровня {e.start}",EXTRA:"Вне выбранного этапа",UNKNOWN:"Укажите надетую вещь" if e.kind==GEAR else "Проверьте источник персонажа",
                PLAN:"По плану"+(f" с уровня {e.start}" if e.start else ""),NEW:"Добавлено на этом этапе",REVISED:"Изменились требования"}[row.state]
@@ -1070,13 +1098,8 @@ class Window(QWidget):
         if row.automatic:
             match=("Есть  ·  вне цели" if row.state==EXTRA else row.state)+"  ·  вручную"
         self.state.setText(match if not self.meter.isHidden() else SYMBOL[row.state]+"  "+match)
-        self.provenance.setText("Персонаж   ·   "+str(row.origin or "не проверено")+"\nЦель   ·   "+str(s.build.source))
+        self.provenance.setText("Персонаж   ·   "+str(row.origin or "не проверено")+"\nЦель   ·   "+str((e.source if not row.outside else None) or s.build.source))
         parts=[]
-        table=""
-        if e.kind==GEAR and have and row.rating and not row.rating.blocked and not row.automatic:
-            table=comparison_table(row.rating.affixes)
-            if table:
-                parts.append('<p style="font:20px Constantia;color:#f0dfc2">Сравнение · '+escape(sub or title)+'</p>'+table)
         def part(title,body,color=WHITE):
             parts.append('<p style="font-size:12px;font-weight:600;color:#d4b989;margin:10px 0 3px">'+escape(title)+'</p>'+line_html(body,color))
         manual=row.automatic is not None
@@ -1107,55 +1130,46 @@ class Window(QWidget):
             grade=row.rating
             if manual and grade.score is not None:
                 part("ОЦЕНКА СВОЙСТВ",f"{grade.score} / 100   ·   {grade.verdict}",GOLD)
-            if have:
-                actual=have.display_name or have.unique or have.item or "База неизвестна"
-                if not table:
-                    part("НА ПЕРСОНАЖЕ","  ·  ".join(filter(None,[grade.rarity,actual])))
-                    if have.item and have.item!=actual:parts.append(line_html(have.item,GRAY))
-                elif grade.next_affix:
-                    parts.append(line_html("Сначала улучшите  ·  "+grade.next_affix.comparison,GOLD))
-                if table and grade.rarity:parts.append(line_html("Редкость  ·  "+grade.rarity,GRAY))
-                if grade.score is not None:
-                    parts.append(line_html(grade.coverage,MINT))
-                    if grade.score>=70 and not grade.good:
-                        parts.append(line_html("Для «Подходит» нужно 75% каждой главной цели.",GOLD))
-            if not have or e.unique or not e.mods:
-                part("ЦЕЛЬ ЭТАПА" if e.unique else "ПРИМЕР В БИЛДЕ",row.target if e.item or e.unique else e.note or row.target,GOLD)
+            if have and (sub or e.unique):
+                parts.append(line_html("Цель этапа   ·   "+(sub or e.unique),GRAY))
             if grade.blocked or e.unique or not grade.affixes:
                 part("ЧТО ВАЖНО",grade.tip)
             if grade.affixes:
-                if have and (not grade.blocked or grade.incomplete_plan):
-                    parts.append(line_html("Видна часть свойств • для оценки нужен Ctrl+C" if have.partial else "На вещи → цель этапа",GRAY))
-                current=None
+                parts.append(gear_summary(grade,have))
+            if e.note and e.source:
+                part("ИСТОЧНИК",e.note)
+            elif e.note and not e.mods and not e.unique:
+                part("ПОДСКАЗКА АВТОРА",translated(e.note))
+            if not have and e.mods:
+                part("КАК ПРОВЕРИТЬ","Скопируйте вещь в игре через Ctrl+C и нажмите «Проверить находку».")
+            if have and e.key.startswith(("Weapon","Offhand")):
+                dps=physical_dps(have)
+                if dps is not None:parts.append(line_html(f"Физ. DPS оружия   ·   {dps:.1f}",GRAY))
+            if grade.affixes or have:
+                parts.append('<p style="margin-top:16px"><a href="details" style="color:#e4c28a;text-decoration:none">'
+                             +("−   Скрыть подробности" if self.expanded else "+   Как рассчитано и все свойства")+"</a></p>")
+            if self.expanded:
+                if grade.score is not None:
+                    total=sum(a.weight for a in grade.affixes)
+                    earned=sum(a.weight*a.ratio for a in grade.affixes)
+                    part("СОВПАДЕНИЕ С ЦЕЛЬЮ",f"{earned:.2f} из {total}   ·   {grade.score} / 100")
+                    parts.append(line_html("Сумма долей с учётом весов. Вес 4, 2 или 1 — ориентир трекера. Баллы не предсказывают итоговый урон.",GRAY))
+                    if not grade.good and grade.score>=70:parts.append(line_html("Для статуса «Подходит» нужно 75% каждой главной цели.",GOLD))
                 for a in grade.affixes:
-                    if a.weight!=current:
-                        current=a.weight
-                        color={4:GOLD,2:WHITE,1:GRAY,0:GRAY}[current]
-                        heading=PRIORITY[current] if grade.guide or not current else "Свойства цели"
-                        parts.append(f'<p style="font-size:12px;font-weight:600;color:{color};margin:10px 0 2px">{heading.upper()}</p>')
-                    ru=russian(a.target)
-                    improve=have and not grade.blocked and grade.next_affix is a
-                    mark="✓  " if a.met else "◆  " if improve else "?  " if have and not a.found and a.weight else "•  "
-                    parts.append(line_html(mark+a.comparison,MINT if a.met else GOLD if improve else WHITE))
-                    if a.reason:
-                        parts.append('<div style="font-size:12px;color:#b4b6b5">'+escape(a.reason)+'</div>')
-                    if ru!=a.target:
-                        parts.append('<div style="font-size:12px;color:#b4b6b5;margin-bottom:4px">'+escape(a.target)+'</div>')
-            if grade.affixes and not grade.blocked and not e.unique:
-                if have and grade.next_affix:
-                    parts.append(line_html("◆  Проверьте в первую очередь",GOLD))
-                part("ЧТО ВАЖНО",grade.tip)
+                    parts.append('<p style="margin-top:10px;color:#f1ede4">'+escape(a.target)+'</p>')
+                    if a.weight:
+                        parts.append(line_html(f"Вес {a.weight}   ·   {a.ratio:.0%}" if have else f"Вес {a.weight}",GOLD))
+                    parts.append(line_html(a.reason,GRAY))
+                if grade.guide:part("ОСНОВНОЙ НАВЫК",grade.guide.summary)
+                if have and physical_dps(have) is not None:part("ФИЗИЧЕСКИЙ DPS","Средний физический урон оружия × атак в секунду. Без навыков, критов и состояний.")
+                if not grade.blocked and not e.unique:part("КАК СРАВНИВАТЬ",grade.tip)
                 if grade.purpose:parts.append(line_html(grade.purpose,GRAY))
-            if grade.guide:
-                part("ПРИОРИТЕТЫ ДЛЯ НАВЫКА",grade.guide.summary,GOLD)
-                if not grade.guide.main:parts.append(line_html(grade.guide.basis,GRAY))
-            if e.mods and not have:
-                part("ПРОВЕРИТЬ НАХОДКУ","Скопируйте вещь в игре через Ctrl+C и нажмите «Проверить находку».")
-            if have and have.mods:
-                part("ВСЕ СВОЙСТВА ПРЕДМЕТА",translated("\n".join(have.mods)))
-            if e.note and e.mods:
-                extra=[t for t in e.note.splitlines() if t not in (e.item,e.unique) and not any(t.endswith(m) for m in e.mods)]
-                if extra:part("ПОДСКАЗКА АВТОРА",translated("\n".join(extra)))
+                if have:
+                    part("НА ПЕРСОНАЖЕ","  ·  ".join(filter(None,[grade.rarity,have.display_name,have.item])))
+                    if have.mods:part("ВСЕ СВОЙСТВА ПРЕДМЕТА",translated("\n".join(have.mods)))
+                if e.note and e.mods:
+                    extra=[t for t in e.note.splitlines() if t not in (e.item,e.unique) and not any(t.endswith(m) for m in e.mods)]
+                    if extra:part("ПОДСКАЗКА АВТОРА",translated("\n".join(extra)))
         elif e.kind==GEAR:
             part("ВНЕ ЦЕЛИ",row.actual)
             if row.detail:part("СВОЙСТВА",translated(row.detail))
@@ -1627,6 +1641,117 @@ class Window(QWidget):
             self.s.select_build(p)
         self.execute(d,use_code)
 
+    def edit_hands(self):
+        d,box=self.dialog("Цели набора III")
+        box.addWidget(text("В экспорте нет третьей пары. Введите точные названия уникальных предметов из гайда. Надетые вещи и исходный файл останутся прежними.",14,WHITE,False,True))
+        fields=[]
+        saved=self.s.extra_hands() or {}
+        for key,label in (("Weapon3","Оружие III"),("Offhand3","Вторая рука III")):
+            box.addWidget(text(label,14,GOLD,True))
+            field=QLineEdit(saved.get(key,""))
+            field.setMaxLength(100)
+            field.setPlaceholderText("Название на английском")
+            box.addWidget(field)
+            fields.append(field)
+        box.addWidget(text("Чтобы сбросить локальные цели, очистите оба поля и сохраните.",13,GRAY,False,True))
+        box.addWidget(button("Сохранить цели",lambda:self.execute(d,lambda:self.s.set_hands(*(x.text().strip() for x in fields))),"primary"))
+        d.exec()
+
+    def library_dialog(self):
+        s=self.s
+        s.remember()
+        d,box=self.dialog("Мои билды")
+        view=QListWidget()
+        view.setMinimumHeight(155)
+        view.setTextElideMode(Qt.TextElideMode.ElideRight)
+        box.addWidget(view)
+        def fill():
+            view.clear()
+            for path,record in reversed(s.books.items()):
+                title=record.get("title") or Path(path).stem
+                current=Path(path)==s.goal.path
+                info="  ·  ".join(filter(None,[record.get("label"),record.get("date")]))
+                item=QListWidgetItem(("✓   " if current else "")+title+"\n"+(info or Path(path).name))
+                item.setData(Qt.ItemDataRole.UserRole,path)
+                item.setToolTip(path)
+                item.setForeground(QColor(GOLD if current else WHITE))
+                view.addItem(item)
+            view.setCurrentRow(0)
+        def selected():
+            return view.currentItem().data(Qt.ItemDataRole.UserRole)
+        def open_selected():
+            if view.currentItem():
+                self.execute(d,lambda:s.select_build(selected(),resume=True))
+        def remove():
+            s.forget(selected())
+            fill()
+            return False
+        row=layout(h=True)
+        box.addLayout(row)
+        pick=button("Переключиться",open_selected,"primary")
+        row.addWidget(pick,1)
+        forget=button("Убрать из списка",lambda:self.execute(d,remove),"flat")
+        forget.setToolTip("Файл и отметки останутся на диске.")
+        row.addWidget(forget)
+        def changed():
+            active=bool(view.currentItem() and Path(selected())!=s.goal.path)
+            forget.setEnabled(active)
+            pick.setEnabled(active)
+        view.currentRowChanged.connect(changed)
+        view.itemDoubleClicked.connect(lambda *_:open_selected())
+        fill()
+        changed()
+        box.addWidget(button("Добавить билд из файла или по ссылке",lambda:(d.accept(),self.import_build())))
+        url=canonical(s.goal.data)
+        if url:
+            box.addWidget(text("Текущий билд  ·  "+s.title,14,GOLD,True,True))
+            box.addWidget(button("Обновить с Mobalytics…",lambda:(d.accept(),self.refresh_guide(url))))
+        elif not s.empty:
+            box.addWidget(text("У билда нет общей ссылки Mobalytics. Изменения открытого файла подхватываются автоматически.",13,GRAY,False,True))
+        d.exec()
+
+    def refresh_guide(self,url):
+        d,box=self.dialog("Обновить билд")
+        box.addWidget(text(self.s.title,16,GOLD,True,True))
+        box.addWidget(text("На странице гайда выберите Build Planner Export → Download Build File. Сохраните ZIP со всеми этапами в «Загрузки». Пока это окно открыто, трекер ищет новый экспорт с той же ссылкой.",14,WHITE,False,True))
+        downloads=QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        folder=Path(downloads) if downloads else Path.home()/"Downloads"
+        status=text("Ожидаю новый ZIP или .build…",14,GRAY,False,True)
+        box.addWidget(status)
+        timer=QTimer(d)
+        seen=set()
+        found=None
+        def choose(path):
+            nonlocal found
+            data=matching_update(path,url)
+            found=path
+            timer.stop()
+            status.setText(f"{path.name}\nЭтапов в плане   {len(self.s.goal.data)} → {len(data)}")
+            apply.setEnabled(True)
+        def manual():
+            name=QFileDialog.getOpenFileName(d,"Свежий экспорт",str(folder),"Build Planner (*.zip *.build)")[0]
+            if name:
+                try:choose(Path(name))
+                except Exception as exc:QMessageBox.warning(d,"Проверьте экспорт",str(exc)[:280])
+        def scan():
+            result=downloaded(folder,start,url,seen)
+            if result:
+                try:choose(result[0])
+                except Exception:pass
+        apply=button("Применить обновление",lambda:self.execute(d,lambda:self.s.update_build(found)),"primary")
+        apply.setEnabled(False)
+        box.addWidget(apply)
+        row=layout(h=True)
+        box.addLayout(row)
+        row.addWidget(button("Открыть гайд",lambda:QDesktopServices.openUrl(QUrl(url))))
+        row.addWidget(button("Выбрать файл…",manual))
+        box.addWidget(text("Исходный файл останется на диске. Сохраняются совпадающие этапы и отметки. Если этап удалён, откроется первый.",13,GRAY,False,True))
+        start=time.time_ns()
+        timer.timeout.connect(scan)
+        if downloads:timer.start(1500)
+        if not QDesktopServices.openUrl(QUrl(url)):status.setText("Откройте гайд в браузере или выберите скачанный файл.")
+        d.exec()
+
     def import_build(self):
         d,box=self.dialog("Импорт билда")
         box.addWidget(text("Публичная ссылка Mobalytics",14,MINT,True))
@@ -1891,7 +2016,7 @@ class Window(QWidget):
         basis=text("",13,WHITE,False,True)
         for widget in (confidence,summary,basis):box.addWidget(widget)
         def preview(index):
-            selected=analyze_stage(self.s.build,self.s.current.level,self.s.goal.data,keys[index])
+            selected=analyze_stage(self.s.build,self.s.current.level,self.s.goal.data,keys[index],self.s.weapon_set)
             confidence.setText(self.s.stage_label(self.s.stage)+"   ·   "+("Ваш выбор" if index else "Автоматический выбор навыка"))
             summary.setText(selected.summary)
             basis.setText(selected.basis)
@@ -1911,7 +2036,7 @@ class Window(QWidget):
                 phrase=TERMS[k].replace("от # до # ","").replace("От # до # ","")
                 return phrase.removeprefix("#% ").removeprefix("# ").removeprefix("к ").replace("#","…")
             note("Повторы по слотам  ·  "+"  ·  ".join(f"{description(k)} ×{n}" for k,n in repeats))
-        note("В карточке вещи под каждым свойством есть причина его приоритета. Баллы показывают близость к цели этапа. Сверьте тип оружия и особые эффекты вручную.",GRAY)
+        note("Обоснование приоритетов раскрывается под списком свойств. Баллы показывают близость к цели этапа. Сверьте тип оружия и особые эффекты вручную.",GRAY)
         box.addWidget(button("Применить",lambda:self.execute(d,lambda:self.s.choose_main(keys[choice.currentIndex()])),"primary"))
         d.exec()
 
@@ -1921,7 +2046,7 @@ class Window(QWidget):
             ("1   Проверьте, можно ли её надеть","Сверьте тип оружия, требования навыка и характеристики героя. Для уникальной вещи проверьте её особый эффект. Название в гайде само по себе не доказывает, что замены нет."),
             ("2   Ищите главное для слота","Например, при цели 15% скорости сапоги с 10% уже дают две трети баллов за скорость. Дополнительная броня не заменяет скорость. Проверьте, какие сопротивления потеряете при замене."),
             ("3   Цвет не добавляет баллов","У волшебной вещи обычно до двух случайных свойств, у редкой до шести. Два подходящих свойства могут быть полезнее шести случайных. Бонус к редкости находок влияет на добычу."),
-            ("Как читать шкалу","Для всех билдов вес равен 4 за «Сначала», 2 за «Затем» и 1 за «Бонус». От 70 баллов и 75% каждой главной цели вещь подходит по свойствам. «Свойства» показывает, сколько нужных бонусов найдено. «Цели» учитывают только достигнутые значения. Неизвестные данные отмечаются отдельно."),
+            ("Как читать шкалу","Вес главной цели 4, обычной 2, бонуса 1. Доля = факт / цель, до 100%. Для добавленного урона сравниваем средние значения. Балл — средняя доля с учётом весов. От 70 баллов и 75% каждой главной цели вещь подходит по свойствам. Для повторяющихся целей по сопротивлениям и характеристикам вес зависит от известных значений других слотов. Неизвестные данные отмечаются отдельно."),
             ("Границы оценки","Баллы показывают близость к свойствам этапа. Они не предсказывают итоговый урон, выживаемость и стоимость вещи. Сопротивления и требования к характеристикам проверяйте на всём комплекте.")]:
             box.addWidget(text(title,15,GOLD,True))
             box.addWidget(text(body,13,WHITE,False,True))

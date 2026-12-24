@@ -237,6 +237,11 @@ def run(w,app):
     report["hover"]=True
     assert item.rating.good and not w.meter.isHidden() and w.meter.value()==item.rating.score
     assert "9% → 10%" in w.details.toPlainText()
+    from PySide6.QtCore import QUrl
+    w.details.anchorClicked.emit(QUrl("details"))
+    assert w.expanded and "СОВПАДЕНИЕ С ЦЕЛЬЮ" in w.details.toPlainText()
+    w.details.anchorClicked.emit(QUrl("details"))
+    assert not w.expanded and "СОВПАДЕНИЕ С ЦЕЛЬЮ" not in w.details.toPlainText()
     report["boots_score"]=item.rating.score
     for ledger in (True,False):
         w.views[int(ledger)].click()

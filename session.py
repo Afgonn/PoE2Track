@@ -11,6 +11,7 @@ from model import GEAR, SKILL, TREE, KINDS, OK, NEED, EXTRA, ABSENT, FIT, Source
 from sources import Watch, Log, load, pob, pob_item, link_key, clipboard_item_text
 from guide import decorate, CLASSES
 from build_profile import profile
+from build_library import canonical, matching_update, stage_key, with_hands
 
 FLASH, BLEED, DEMO = ROOT/"builds/flash.zip", ROOT/"builds/bleed.zip", ROOT/"demo.xml"
 PRESETS = {FLASH:"Flash Step Eviscerate",BLEED:"Explosive Bleed"}
@@ -107,6 +108,7 @@ class Session:
         self.goal=EmptyPlan()
         self.stage=0
         self.library={}
+        self.books={}
         self.name=""
         self.quick=False
         self.catalog_auto=False
@@ -142,6 +144,10 @@ class Session:
                         self.initial_error="Не удалось загрузить билд · "+str(exc)
                 self.stage=int(cfg["stage"])
                 self.library={k:str(bundled_path(v)) for k,v in cfg.get("library",{}).items()}
+                for path,record in cfg.get("books",{}).items():
+                    if isinstance(record,dict):self.books[str(bundled_path(path))]=record
+                for url,path in self.library.items():
+                    self.books.setdefault(path,dict(title=PRESETS.get(Path(path),Path(path).stem),url=url))
                 self.catalog_auto=cfg.get("catalog_auto") is True
                 self.release_auto=cfg.get("release_auto",True) is True
                 self.animations=cfg.get("animations") is not False
@@ -168,6 +174,7 @@ class Session:
         except Exception as exc:
             self.initial_error="Проверьте источники · "+str(exc)
         self.rebuild()
+        self.remember()
 
     @property
     def empty(self):
@@ -187,6 +194,8 @@ class Session:
 
     @property
     def title(self):
+        book=self.books.get(str(self.goal.path),{})
+        if book.get("scope") and book.get("title"):return book["title"]
         return PRESETS.get(self.goal.path, self.goal.path.stem if len(self.goal.data)>1 else self.build.name)
 
     @property
@@ -199,9 +208,10 @@ class Session:
 
     def save(self):
         self.initial_error=""
+        self.remember()
         if not self.config:
             return
-        cfg=dict(build="" if self.empty else str(self.goal.path),stage=self.stage,library=self.library,catalog_auto=self.catalog_auto,release_auto=self.release_auto,animations=self.animations,quick=self.quick,demo_selected=self.demo,
+        cfg=dict(books=self.books,build="" if self.empty else str(self.goal.path),stage=self.stage,library=self.library,catalog_auto=self.catalog_auto,release_auto=self.release_auto,animations=self.animations,quick=self.quick,demo_selected=self.demo,
                  find_opacity=self.find_opacity,find_seconds=self.find_seconds,find_x=self.find_x,find_y=self.find_y,
                  find_screen=self.find_screen,weapon_set=self.weapon_set,gear_list=self.gear_list,equipment=self._equipment,
                  name=self.name,log=str(self.log.path) if self.log else "",marks=self.marks,main_choices=self.main_choices,hud=self.hud_options,
@@ -268,11 +278,11 @@ class Session:
             return True
         return False
 
-    def _progress_history(self,character,goal_key):
+    def _progress_history(self,character):
         """Only continuous targets inherit. Identity includes the parent gem or weapon set."""
         carried={}
         for i,stage in enumerate(self.goal.data[:self.stage]):
-            scope=fingerprint((character,goal_key,i,stage.name))
+            scope=fingerprint((character,*self.stage_scope(i)))
             legacy=fingerprint((character,str(self.goal.path),i,stage.name))
             marks=self.marks.get(scope,self.marks.get(legacy,{}))
             if not isinstance(marks,dict):marks={}
@@ -293,6 +303,7 @@ class Session:
     def rebuild(self):
         self._restore_equipment()
         self.stage=max(0,min(self.stage,len(self.goal.data)-1))
+        if not self.empty:self.goal.data[self.stage]=with_hands(self.build,self.extra_hands())
         base=self.hero.data[0] if self.hero else self.manual
         hero=replace(base,entries=list(base.entries),known=set(base.known)) if base else Snapshot(
             self.name or "Нет снимка",Source("Нет снимка","—"),slots=set())
@@ -313,12 +324,11 @@ class Session:
         # Built-in file paths change with each release. Keep decisions across upgrades.
         character=(self.name.casefold(),str(self.hero.path) if self.hero else self.code_key)
         legacy=fingerprint((character,str(self.goal.path),self.stage,self.build.name))
-        goal_key="builtin:"+self.goal.path.name if self.goal.path in PRESETS else str(self.goal.path)
         if self.demo:character=(self.name.casefold(),"builtin:demo")
-        self.scope=fingerprint((character,goal_key,self.stage,self.build.name))
+        self.scope=fingerprint((character,*self.stage_scope(self.stage)))
         if self.scope!=legacy and legacy in self.marks and self.scope not in self.marks:
             self.marks[self.scope]=self.marks.pop(legacy)
-        self.analysis=profile(self.build,hero.level,self.goal.data,self.main_choices.get(self.scope,""))
+        self.analysis=profile(self.build,hero.level,self.goal.data,self.main_choices.get(self.scope,""),self.weapon_set)
         self.rows=[] if self.empty else compare(hero,self.build,self.analysis)
         if self.guide:
             decorate(self.rows,self.goal.data[self.stage-1] if self.stage else None)
@@ -326,7 +336,7 @@ class Session:
         scope_marks=self.marks.get(self.scope,{})
         if not isinstance(scope_marks,dict):scope_marks={}
         self.inherited=0
-        self._prior_progress=self._progress_history(character,goal_key) if self.marks else {}
+        self._prior_progress=self._progress_history(character) if self.marks else {}
         for i,row in enumerate(self.rows):
             mark=scope_marks.get(fingerprint(row.requirement)) if scope_marks else None
             source="Вручную"
@@ -407,23 +417,115 @@ class Session:
         self.rebuild()
         self.save()
 
-    def select_build(self,path,link=""):
+    def extra_hands(self):
+        record=self.books.get(str(self.goal.path),{})
+        return record.get("hands",{}).get(fingerprint(self.stage_scope(self.stage)))
+
+    def set_hands(self,main,off):
+        if any(e.kind==GEAR and e.key in ("Weapon3","Offhand3") and not e.source for e in self.build.entries):
+            raise ValueError("Набор III уже есть в файле.")
+        self.remember()
+        old=self.books.copy()
+        path=str(self.goal.path)
+        book=self.books[path]
+        hands=book.get("hands",{}).copy()
+        key=fingerprint(self.stage_scope(self.stage))
+        if main or off:
+            hands[key]=dict(Weapon3=main,Offhand3=off,time=now("Вручную").time)
+        else:hands.pop(key,None)
+        self.books[path]=dict(book,hands=hands)
+        try:self.change()
+        except OSError:
+            self.books=old
+            self.rebuild()
+            raise
+
+    def remember(self):
+        if self.empty:return
+        path=str(self.goal.path)
+        title=self.title
+        record=self.books.pop(path,{}).copy()
+        record.update(title=title,stage=self.stage,label=self.stage_label(self.stage),
+                      date=self.build.source.time,url=canonical(self.goal.data))
+        self.books[path]=record
+        if record["url"]:self.library[record["url"]]=path
+
+    def forget(self,path):
+        if str(path)==str(self.goal.path):raise ValueError("Сначала выберите другой билд.")
+        prior=self.books.copy(),self.library
+        self.books.pop(str(path),None)
+        self.library={k:v for k,v in self.library.items() if v!=str(path)}
+        try:self.save()
+        except OSError:
+            self.books,self.library=prior
+            raise
+
+    def stage_scope(self,i):
+        record=self.books.get(str(self.goal.path),{})
+        path=record.get("scope","builtin:"+self.goal.path.name if self.goal.path in PRESETS else str(self.goal.path))
+        stage=self.goal.data[i]
+        index,name=record.get("stages",{}).get(stage.name,[i,stage.name])
+        return path,index,name
+
+    def update_build(self,path):
+        """Keep previous files intact. Match stages by name, never by ordinal alone."""
+        url=canonical(self.goal.data)
+        new=matching_update(path,url)
+        old=self.goal.data
+        if len(old)>1 and len(new)==1:
+            raise ValueError("Это один этап. Скачайте ZIP со всеми этапами или откройте файл отдельно.")
+        self.remember()
+        oldpath=str(self.goal.path)
+        meta=self.books[oldpath].copy()
+        stages={}
+        index=0
+        for i,stage in enumerate(new):
+            match=[j for j,x in enumerate(old) if stage_key(x.name)==stage_key(stage.name)]
+            if len(match)==1 and sum(stage_key(x.name)==stage_key(stage.name) for x in new)==1:
+                stages[stage.name]=self.stage_scope(match[0])[1:]
+                if match[0]==self.stage:index=i
+        meta.update(scope=self.stage_scope(0)[0],stages=stages,stage=index)
+        import time
+        folder=(self.config.parent if self.config else APP_DIR)/"plans"
+        folder.mkdir(parents=True,exist_ok=True)
+        folder=folder/str(time.time_ns())
+        folder.mkdir()
+        dest=folder/("Mobalytics"+Path(path).suffix.lower())
+        # Store only validated planner payloads. Do not retain other files from a ZIP.
+        if dest.suffix==".zip":
+            import zipfile
+            with zipfile.ZipFile(dest,"x",compression=zipfile.ZIP_DEFLATED) as z:
+                for i,x in enumerate(new):z.writestr(f"{i+1:02}.build",x.planner_bytes)
+        else:
+            with dest.open("xb") as f:f.write(new[0].planner_bytes)
+        self.select_build(dest,url,resume=True,replacing=meta)
+
+    def select_build(self,path,link="",*,resume=False,replacing=None):
         path=Path(path)
         if self.hero and path.resolve()==self.hero.path.resolve():
             raise ValueError("Этот файл уже выбран для персонажа.")
         target=Watch(path)
-        if link:
-            key=link_key(link)
-            if not all(link_key(x.link)==key for x in target.data):
-                raise ValueError("Ссылка внутри экспорта отличается. Откройте файл отдельно.")
-            self.library[key]=str(path)
-        self.goal,self.stage=target,0
-        self.change()
+        if link and canonical(target.data)!=link_key(link):
+            raise ValueError("Ссылка внутри экспорта отличается. Откройте файл отдельно.")
+        self.remember()
+        previous=self.goal,self.stage,self.books,self.library
+        self.books=dict(self.books)
+        self.library=dict(self.library)
+        if replacing:
+            self.books.pop(str(self.goal.path),None)
+            self.books[str(path)]=replacing
+        record=self.books.get(str(path),{})
+        self.goal,self.stage=target,record.get("stage",0) if resume else 0
+        try:self.change()
+        except Exception:
+            self.goal,self.stage,self.books,self.library=previous
+            self.rebuild()
+            raise
 
     def by_link(self,link):
         key=link_key(link)
         if key in self.library and Path(self.library[key]).is_file():
-            self.select_build(self.library[key],key)
+            self.select_build(self.library[key],key,resume=True)
             return True
         for p in PRESETS:
             if load(p)[0].link==key:

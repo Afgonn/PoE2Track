@@ -1,5 +1,5 @@
 """Stage-local estimate of affix coverage, independent of price, rarity and total DPS."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from build_profile import Profile, priority, stat, target_stat, effect_kind
 import json
 import re
@@ -154,6 +154,47 @@ class Rating:
             return "Проверьте, действует ли бонус к урону на основной навык."
         return ""
 
+SHARED={f"#% to {element} resistance" for element in ("fire","cold","lightning","chaos")}
+SHARED.update(("# to strength","# to dexterity","# to intelligence"))
+
+
+def shared_profiles(guide,goals,items,level):
+    """Compare explicit additive targets across permanent slots, never multiple weapon sets."""
+    groups={}
+    for e in goals:
+        if e.key.startswith(("Weapon","Offhand","Flask","Charm")) or e.unique:continue
+        if level is not None and not e.start<=level<=e.end:continue
+        if level is None and (e.start or e.end<100):continue
+        for line in e.mods:
+            key,values=target_stat(line)
+            if key in SHARED and len(values)==1 and values[0]>0:
+                groups.setdefault(key,[]).append((e.key,values[0]))
+    result={}
+    for key,slots in groups.items():
+        if len(set(k for k,_ in slots))!=len(slots) or len(slots)<2:continue
+        total=sum(v for _,v in slots)
+        for slot,target in slots:
+            other=0
+            for peer,_ in slots:
+                if peer==slot:continue
+                item=items.get(peer)
+                if not item or item.partial or any(m.casefold() in ("unidentified","неопознано","не опознано") for m in item.mods):break
+                lines=observations(item.mods).get(key,[])
+                if len(lines)!=1 or len(lines[0][1])!=1 or "(" in lines[0][0] and target_stat(lines[0][0])!=stat(lines[0][0]):break
+                other+=lines[0][1][0]
+            else:
+                if other>=total or other<total-target:
+                    result.setdefault(slot,[]).append((key,total-other,other,total))
+    return {slot:replace(guide,shared=tuple(values)) for slot,values in result.items()}
+
+
+def roll_fraction(key,values,targets):
+    # Added damage is sampled from an interval. Compare average hits, not the worst endpoint.
+    if len(targets)==2 and key.startswith("adds # to # ") and "damage" in key:
+        return max(0,min(1,sum(values)/sum(targets)))
+    return min((max(0,min(1,a/b)) for a,b in zip(values,targets) if b>0),default=0)
+
+
 def evaluate(goal,have=None,guide=None):
     """Zero for unverified lines on complete items only. Partial OCR never yields a grade."""
     rarity=RARITY.get(have.rarity,"") if have else ""
@@ -177,12 +218,13 @@ def evaluate(goal,have=None,guide=None):
         key,targets=target_stat(mod)
         w,reason=priority(goal.key,key,guide)
         if not targets or min(targets)<=0:w,reason=0,"Нет положительной числовой цели"
+        if key.startswith("adds # to # ") and "damage" in key:reason+=" · средний урон"
         if not w:reason=effect_kind(mod) or reason
         if w and stat(mod)[0]!=key:reason+=" · цель по нижней границе диапазона"
         best,found=0,""
         for line,values in observed.get(key,[]):
             if len(values)!=len(targets):continue
-            ratio=min((max(0,min(1,a/b)) for a,b in zip(values,targets) if b>0),default=0)
+            ratio=roll_fraction(key,values,targets)
             if not found or ratio>best:best,found=ratio,line
         affixes.append(Affix(mod,w,found,best,reason))
     affixes=tuple(sorted(affixes,key=lambda a:-a.weight))
