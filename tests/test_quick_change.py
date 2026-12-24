@@ -61,6 +61,53 @@ class QuickChangeTest(unittest.TestCase):
         self.s.weapon_set=1
         with self.assertRaises(ValueError):q.apply(self.s)
 
+    def test_select_different_set_and_hand_then_undo(self):
+        s=self.s
+        for key in ("Weapon1","Weapon2","Offhand2","Offhand3"):
+            s.paste_item(key,SWORD.replace("Тестовый клинок",key))
+        old=s.copies.copy()
+        q=self.compare(SWORD)
+        self.assertEqual(set(q.options),{h+str(i) for i in (1,2,3) for h in ("Weapon","Offhand")})
+        for slot,(row,grade) in q.options.items():
+            self.assertEqual(slot,row.entry.key)
+            self.assertEqual(q.before.get(row.entry.identity),old.get(slot))
+            if row.outside:self.assertIsNone(grade.score)
+        q.slot="Offhand2"
+        self.assertEqual(s.copies,old)
+        q.apply(s)
+        restored=Session(self.cfg)
+        self.assertEqual(restored.weapon_set,1)
+        self.assertEqual(restored.copies["Offhand2"].display_name,"Тестовый клинок")
+        self.assertEqual({k for k in old if restored.copies[k]!=old[k]},{"Offhand2"})
+        q.slot="Weapon2"
+        with self.assertRaises(ValueError):q.apply(s)
+        q.slot="Offhand2"
+        q.apply(s)
+        self.assertEqual(Session(self.cfg).copies,old)
+
+    def test_weapon_preview_uses_each_sets_profile(self):
+        s=self.s
+        s.build.entries=[Entry(GEAR,k,item="Iron Greatsword",mods=("10% increased Attack Speed",))
+                         for k in ("Weapon1","Weapon2","Offhand2")]
+        s.rebuild()
+        q=self.compare(SWORD)
+        self.assertFalse(q.options["Weapon1"][1].guide.repeated)
+        row,grade=q.options["Offhand2"]
+        self.assertTrue(grade.guide.repeated)
+        self.assertEqual(grade.guide,row.rating.guide)
+        self.assertFalse(s.analysis.repeated)
+
+    def test_shields_only_offer_offhand(self):
+        q=self.compare("Класс предмета: Щиты\nРедкость: Волшебный\nЩит\n--------\n+20 к максимуму здоровья")
+        self.assertEqual(set(q.options),{"Offhand1","Offhand2","Offhand3"})
+        q.slot="Offhand3"
+        q.apply(self.s)
+        self.assertEqual(list(Session(self.cfg).copies),["Offhand3"])
+
+    def test_recognized_base_without_header(self):
+        q=self.compare("Rarity: Normal\nIron Greatsword\n--------\n10% increased Attack Speed")
+        self.assertIn("Weapon2",q.options)
+
     def test_stale_record_cannot_apply_or_undo(self):
         q=self.compare(FIRST)
         self.s.snapshot(DEMO)

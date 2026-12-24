@@ -177,7 +177,7 @@ def advice(row, equipped, candidate, report, level=None):
     if plan.key.startswith(("Weapon","Offhand")):
         a,b=physical_dps(equipped),physical_dps(candidate)
         if a and b and round(a,1)!=round(b,1):
-            changes=(f"{'↑' if b>a else '↓'}  Физ. DPS оружия   {a:.1f} → {b:.1f}",*changes[:3])
+            changes=(f"{'↑' if b>a else '↓'}  {a:.1f} → {b:.1f}  Физ. DPS оружия",*changes[:3])
             if report and old and report.score is not None and old.score is not None and (b-a)*(report.score-old.score)<0:
                 dps_warning=f"Физ. DPS {a:.1f} → {b:.1f}. Сверьте тип урона основного навыка."
 

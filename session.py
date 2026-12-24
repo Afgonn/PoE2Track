@@ -6,8 +6,9 @@ import json
 from hashlib import sha256
 from pathlib import Path
 from catalog_updates import state_dir, APP_DIR, BIN_DIR
-from catalog import ROOT, SLOTS, label, in_set
-from model import GEAR, SKILL, TREE, KINDS, OK, NEED, EXTRA, ABSENT, FIT, Source, Snapshot, Entry, compare
+from catalog import ROOT, SLOTS, HAND_SETS, label
+from model import GEAR, SKILL, TREE, KINDS, OK, NEED, EXTRA, ABSENT, FIT, EARLY, UNKNOWN, Source, Snapshot, Entry, Row, compare
+from equipment import evaluate, weapon_class, OFFHAND_TYPES
 from sources import Watch, Log, load, pob, pob_item, link_key, clipboard_item_text
 from guide import decorate, CLASSES
 from build_profile import profile
@@ -75,19 +76,52 @@ class QuickChange:
         self.slot=slot
         self.item=item
         self.saved=False
+        self.saved_slot=None
         self.previous=None
+        if slot in HAND_SETS:
+            self.options=self._hands(session)
+
+    def _hands(self,session):
+        """One comparison per hand. Avoid changing the dashboard's active set."""
+        profiles={}
+        options={}
+        off_only=weapon_class(self.item) in OFFHAND_TYPES
+        for key,index in HAND_SETS.items():
+            if off_only and key.startswith("Weapon"):continue
+            if index not in profiles:
+                profiles[index]=profile(session.build,session.current.level,session.goal.data,
+                                        session.main_choices.get(session.scope,""),index)
+            guide=profiles[index]
+            rows=[r for r in self.rows if r.entry.kind==GEAR and r.entry.key==key]
+            if key==self.slot:
+                row=self.options[key][0]
+            elif rows:
+                row=next((r for r in rows if (r.automatic or r).state!=EARLY),rows[0])
+            else:
+                row=Row(Entry(GEAR,key),UNKNOWN,"","",None,outside=True)
+            goal=Entry(GEAR,key) if row.outside else row.entry
+            equipped=self.before.get(goal.identity)
+            # Dashboard ratings use its active set. Re-evaluate both items with
+            # this set's passives, gear and skill choice, even when switching back.
+            if not row.outside:
+                row=replace(row,rating=evaluate(goal,equipped,guide))
+            options[key]=row,evaluate(goal,self.item,guide)
+        return options
 
     def current(self,session):
         return self.rows is session.rows and self.weapon_set==session.weapon_set
 
     def apply(self,session):
-        if not self.current(session) or self.slot not in self.options or not in_set(self.slot,self.weapon_set):
+        if (not self.current(session) or self.slot not in self.options
+                or self.options[self.slot][0].entry.key!=self.slot
+                or (self.saved and self.slot!=self.saved_slot)):
             raise ValueError("Данные изменились. Проверьте находку ещё раз.")
         if self.saved:
             session._set_item(self.slot,self.previous)
         else:
             self.previous=session.copies.get(self.slot) or session.observed.get((GEAR,self.slot,"",0))
             session.equip_item(self.slot,self.item)
+            self.saved_slot=self.slot
         self.rows=session.rows
         self.saved=not self.saved
 

@@ -307,6 +307,39 @@ def run(w,app):
         assert w.grab().save(str(directory/f"set-{n}.png"))
     report["weapon_sets"]=True
     w.set_buttons[0].click()
+    sword=("Класс предмета: Двуручные мечи\nРедкость: Редкий\nАлый клинок\nВолнообразный длинный меч\n"
+           "--------\nФизический урон: 27-58\nАтак в секунду: 1.31\n--------\n"
+           "52% увеличение физического урона\n5% повышение скорости атаки")
+    for key,name in (("Weapon1","Гнев бури"),("Weapon2","Мучимый укус"),("Offhand2","Удар грома")):
+        s.paste_item(key,sword.replace("Алый клинок",name))
+    w.refresh()
+    original=s.copies.copy()
+    w.show_result(sword.replace("27-58","32-65").replace("52%","72%"))
+    app.processEvents()
+    pick=w.actions
+    assert pick.set_picker.isVisible() and pick.set_tabs[1].isChecked()
+    pick.set_tabs[2].click()
+    app.processEvents()
+    assert w.find_card.content.equipped.display_name=="Мучимый укус"
+    capture_finding(w,directory/"weapons.png")
+    pick.tabs["Offhand2"].click()
+    assert w.find_card.content.equipped.display_name=="Удар грома"
+    pick.set_tabs[3].click()
+    assert w.find_card.content.equipped is None and w.find_card.content.row.outside
+    assert w.pending_gear.slot=="Offhand3"
+    pick.set_tabs[2].click()
+    assert s.weapon_set==1 and s.copies==original
+    pick.save.click()
+    assert s.copies["Offhand2"].display_name=="Алый клинок" and not pick.set_picker.isVisible()
+    pick.save.click()
+    assert s.copies==original and pick.set_tabs[2].isChecked()
+    w.show_result("Item Class: Shields\nRarity: Magic\nHardwood Targe\n--------\n+20 to maximum Life")
+    pick.set_tabs[3].click()
+    assert not pick.picker.isVisible() and w.pending_gear.slot=="Offhand3"
+    w.dismiss_result()
+    for key in ("Weapon1","Weapon2","Offhand2"):s.clear_item(key)
+    w.refresh()
+    report["weapon_picker"]=True
     w.stage.setCurrentIndex(0)
     def choose_skill():
         dialog=app.activeModalWidget()

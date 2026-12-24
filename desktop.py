@@ -1913,7 +1913,7 @@ class Window(QWidget):
             return
         change.slot=slot
         self.draw_change()
-        self.popup(self.find_card,True)
+        self.popup(self.find_card,True,anchor=self.actions.y())
 
     def bind_equip_hot(self):
         if self.equip_hot:self.equip_hot.close()
@@ -1967,7 +1967,7 @@ class Window(QWidget):
         self.actions.configure(change,bool(self.equip_hot and self.equip_hot.bound))
         self.result_title.setText(decision.title)
         self.find_card.fill(Comparison(row,change.item,report,s.stage_label(s.stage),source,
-                                      s.build.source,before,decision,change.saved),self.card_area())
+                                      row.entry.source or s.build.source,before,decision,change.saved),self.card_area())
 
     def card_area(self):
         area=self.find_area()
@@ -2021,20 +2021,23 @@ class Window(QWidget):
         i=self.s.find_screen
         return screens[i].availableGeometry() if 0<=i<len(screens) else self.hud.area()
 
-    def position_result(self,panel):
+    def position_result(self,panel,anchor=None):
         area=self.card_area() if panel is self.find_card else self.find_area()
         dx=max(0,area.width()-panel.width())
         dy=max(0,area.height()-panel.height())
         mx,my=min(12,dx//2),min(12,dy//2)
-        panel.move(area.left()+mx+round((dx-2*mx)*self.s.find_x/100),
-                   area.top()+my+round((dy-2*my)*self.s.find_y/100))
+        y=my+round((dy-2*my)*self.s.find_y/100)
+        if anchor is not None:
+            # Keep the picker under the cursor when a new comparison is shorter.
+            y=max(my,min(dy-my,anchor-area.top()-panel.height()))
+        panel.move(area.left()+mx+round((dx-2*mx)*self.s.find_x/100),area.top()+y)
         if self.pending_gear and panel is self.find_card:
             self.actions.move(panel.x(),panel.y()+panel.height())
             self.appear(self.actions,self.s.find_opacity/100,animate=not self.actions.isVisible())
             self.actions.show()
             self.actions.raise_()
 
-    def popup(self,panel=None,finding=False):
+    def popup(self,panel=None,finding=False,*,anchor=None):
         self.cancel_hover()
         panel=panel or self.toast
         if panel is self.toast:self.clear_actions()
@@ -2042,10 +2045,10 @@ class Window(QWidget):
         (self.find_card if panel is self.toast else self.toast).hide()
         self.find_active=finding
         self.find_label()
-        self.appear(panel,self.s.find_opacity/100 if finding else 1)
+        self.appear(panel,self.s.find_opacity/100 if finding else 1,animate=anchor is None)
         if panel is self.toast:panel.adjustSize()
         if finding:
-            self.position_result(panel)
+            self.position_result(panel,anchor)
         else:
             area=self.hud.area()
             x=area.right()-panel.width()-18
@@ -2109,7 +2112,7 @@ class Window(QWidget):
         d,box=self.dialog("Проверить находку")
         d.setObjectName("findDialog")
         box.addWidget(text("Наведите на находку в игре, нажмите Ctrl+C, затем кнопку проверки или Ctrl+Alt+F9. Повторное нажатие сразу заменяет результат.",14,WHITE,False,True))
-        box.addWidget(text("При включённой проверке Ctrl+Alt+F11 сохраняет показанную вещь в трекере. Для отмены нажмите кнопку на карточке. Экипировку в игре вы меняете сами.",13,GRAY,False,True))
+        box.addWidget(text("Для оружия выберите набор и руку на карточке. Ctrl+Alt+F11 записывает находку в выбранный слот трекера. В игре вы меняете вещи сами.",13,GRAY,False,True))
         heading=layout(h=True)
         box.addLayout(heading)
         heading.addWidget(text("Окно результата",15,GOLD,True),1)

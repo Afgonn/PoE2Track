@@ -47,7 +47,6 @@ class ComparisonCard(ItemCard):
         self.old=row.rating.score if c.equipped and row.rating and not row.outside else None
         self.new=c.report.score if not row.outside else None
         w=min(WIDTH,area.width()-24)
-        limit=area.height()-36
         self.reason=" ".join(c.decision.reason.split())
         if not c.saved and c.decision.tone=="better" and len(c.decision.changes)==1:
             change=re.match(r"^↑\s*(\S+\s*→\s*\S+)\s+(.+)$",c.decision.changes[0])
@@ -76,6 +75,13 @@ class ComparisonCard(ItemCard):
         if not row.outside:self.footers.append("Цель   ·   "+str(c.goal_source))
         # Reserve the verdict, item names and provenance before optional details.
         h=self.banner+122+len(self.footers)*16+20
+        # With both hand selectors on a short screen use the outer margins first.
+        limit=max(area.height()-36,min(h,area.height()-8))
+        if h>limit:
+            fm=QFontMetrics(font(14))
+            self.reason=fm.elidedText(self.reason,Qt.TextElideMode.ElideRight,w-38)
+            self.banner=64+fm.height()
+            h=self.banner+122+len(self.footers)*16+20
         # Both columns share a baseline even when only one name wraps.
         names=QFontMetrics(font(15,True))
         self.name_lines=[]

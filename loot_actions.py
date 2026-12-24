@@ -1,8 +1,8 @@
 """Mouse actions for the comparison. The read-only portion stays click-through."""
 from PySide6.QtCore import Qt, QRectF, QTimer, QEasingCurve, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
-from PySide6.QtWidgets import QWidget, QPushButton, QHBoxLayout, QVBoxLayout
-from catalog import SLOTS
+from PySide6.QtWidgets import QWidget, QPushButton, QHBoxLayout, QVBoxLayout, QSizePolicy
+from catalog import SLOTS, HAND_SETS
 from item_card import GOLD, WHITE
 from visuals import font
 
@@ -115,7 +115,7 @@ class Action(QPushButton):
             p.translate(-r.center())
         selected=self.primary or self.isChecked()
         p.setPen(QPen(QColor(GOLD if self.hasFocus() or selected else EDGE),2 if self.hasFocus() else 1))
-        p.setBrush(QColor(PRESS if self.isDown() else PRIMARY if self.primary else BUTTON))
+        p.setBrush(QColor(PRESS if self.isDown() else PRIMARY if self.primary else "#47331f" if self.isChecked() else BUTTON))
         p.drawRoundedRect(r,RADIUS,RADIUS)
         p.setPen(Qt.PenStyle.NoPen)
         if self.light or self.depth>0:
@@ -135,7 +135,8 @@ class Action(QPushButton):
                 p.drawRoundedRect(inner,RADIUS,RADIUS)
         p.setFont(font(14,True))
         p.setPen(QColor(GOLD if selected else WHITE))
-        p.drawText(r,Qt.AlignmentFlag.AlignCenter,self.text())
+        caption=p.fontMetrics().elidedText(self.text(),Qt.TextElideMode.ElideRight,int(r.width())-10)
+        p.drawText(r,Qt.AlignmentFlag.AlignCenter,caption)
         p.end()
 
 
@@ -154,6 +155,18 @@ class LootActions(QWidget):
         box=QVBoxLayout(self)
         box.setContentsMargins(PAD,GAP,PAD,PAD)
         box.setSpacing(GAP)
+        self.set_picker=QWidget()
+        sets=QHBoxLayout(self.set_picker)
+        sets.setContentsMargins(0,0,0,0)
+        sets.setSpacing(GAP)
+        self.set_tabs={}
+        for i,roman in enumerate(("I","II","III"),1):
+            b=Action("Набор "+roman)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _,n=i:self.choose.emit(self.hand+str(n)))
+            sets.addWidget(b,1)
+            self.set_tabs[i]=b
+        box.addWidget(self.set_picker)
         self.picker=QWidget()
         self.slots=QHBoxLayout(self.picker)
         self.slots.setContentsMargins(0,0,0,0)
@@ -171,12 +184,21 @@ class LootActions(QWidget):
         box.addLayout(row)
 
     def set_motion(self,enabled):
-        for b in (self.save,self.cancel,*self.tabs.values()):
+        for b in (self.save,self.cancel,*self.tabs.values(),*self.set_tabs.values()):
             b.motion=enabled
             if not enabled:b.reset()
 
     def configure(self,change,shortcut):
-        keys=sorted(change.options,key=list(SLOTS).index) if len(change.options)>1 else []
+        index=HAND_SETS.get(change.slot)
+        show_sets=bool(index) and not change.saved
+        self.set_picker.setVisible(show_sets)
+        if index:
+            self.hand=change.slot[:-1]
+            for i,b in self.set_tabs.items():
+                b.setChecked(i==index)
+                b.setText(("✓  " if b.isChecked() else "")+"Набор "+("I","II","III")[i-1])
+        keys=[key for key in SLOTS if key in change.options and HAND_SETS.get(key)==index]
+        if len(keys)<2:keys=[]
         if list(self.tabs)!=keys:
             for b in self.tabs.values():
                 self.slots.removeWidget(b)
@@ -185,6 +207,8 @@ class LootActions(QWidget):
             self.tabs={}
             for key in keys:
                 b=Action(SLOTS[key][0])
+                b.setMinimumWidth(0)
+                b.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
                 b.setCheckable(True)
                 b.clicked.connect(lambda _,k=key:self.choose.emit(k))
                 b.motion=self.save.motion
@@ -192,17 +216,24 @@ class LootActions(QWidget):
                 self.tabs[key]=b
         for key,b in self.tabs.items():
             b.setChecked(key==change.slot)
-            b.setText(("✓  " if b.isChecked() else "")+SLOTS[key][0])
+            caption=SLOTS[key][0]
+            if index:
+                equipped=change.before.get(change.options[key][0].entry.identity)
+                name=(equipped.display_name or equipped.unique or equipped.item) if equipped else ""
+                caption=("Основная" if key.startswith("Weapon") else "Вторая")+"  ·  "+(name or "нет записи")
+            b.setText(("✓  " if b.isChecked() else "")+caption)
+            b.setAccessibleName(caption)
         pick=bool(keys) and not change.saved
         self.picker.setVisible(pick)
         caption="Отменить замену" if change.saved else "Сохранить как надетую"
-        if pick:caption="Записать в «"+SLOTS[change.slot][0]+"»"
+        if show_sets:caption="Записать  ·  "+SLOTS[change.slot][0]
+        elif pick:caption="Записать в «"+SLOTS[change.slot][0]+"»"
         hint=("    Ctrl+Alt+Shift+F11" if change.saved else "    Ctrl+Alt+F11") if shortcut else ""
         if self.save.fontMetrics().horizontalAdvance(caption+hint)>(self.width()-2*PAD-GAP)*.75-2*GAP:hint=""
         self.save.primary=not change.saved
         self.save.setText(caption+hint)
         self.save.setAccessibleName(caption+" в трекере, "+SLOTS[change.slot][0]+hint)
-        self.setFixedHeight(PAD+GAP+HEIGHT+(HEIGHT+GAP if pick else 0))
+        self.setFixedHeight(PAD+GAP+HEIGHT+(HEIGHT+GAP)*(int(pick)+int(show_sets)))
         self.layout().activate()
 
     def enterEvent(self,event):
