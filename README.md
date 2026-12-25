@@ -232,6 +232,8 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 
 ## Сборка из исходников
 
+[Правила разработки](AGENTS.md) · [Карта проекта и тесты](docs/PROJECT_STATE.md) · [Задачи и стартовые промпты](docs/TASKS.md) · [История версий](CHANGELOG.md)
+
 Windows x64, Python 3.12 и PowerShell. Чтобы воспроизвести сборку, откройте PowerShell в корне проекта.
 
 ~~~powershell
@@ -244,6 +246,6 @@ py -3.12 -m venv .venv
 
 Для сборки и запуска не нужен закрытый ключ. [Порядок выпуска обновлений](tools/RELEASING.md).
 
-**Код.** sources.py содержит источники и наблюдение за файлами. model.py определяет Snapshot, Source, Entry и сравнение. Для будущего клиента GGG нужен отдельный адаптер, который формирует Snapshot с метками времени и реализует poll() и data. Интерфейс Qt 6 в desktop.py, theme.py и visuals.py. [Дизайн-система](DESIGN.md), состояние в session.py. build_profile.py анализирует этап, equipment.py оценивает совпадение свойств. Тесты находятся в tests, подготовка данных и упаковка в tools. Для сборки в проекте создайте .venv с Python 3.12, установите requirements-build.txt и запустите package.ps1. Результат появится в dist/0.19.0. В ZIP попадает только чистая сборка. Ключ -PortableOnly пропускает сборку MSI. Тексты лицензий поставляются в `_internal/licenses` и `_internal/data/PoB-LICENSE.md`. Локальные справочники — [дерево GGG](https://github.com/grindinggear/poe2-skilltree-export) и [Gems.lua PoB2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Data/Gems.lua), данные © Grinding Gear Games. Lua читается как текст и не исполняется.
+**Сборка.** Результат появится в dist/0.19.0. В ZIP попадает только чистая сборка. Ключ -PortableOnly пропускает сборку MSI. Тексты лицензий поставляются в `_internal/licenses` и `_internal/data/PoB-LICENSE.md`. Локальные справочники — [дерево GGG](https://github.com/grindinggear/poe2-skilltree-export) и [Gems.lua PoB2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Data/Gems.lua), данные © Grinding Gear Games. Lua читается как текст и не исполняется.
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

@@ -1,6 +1,7 @@
 __pycache__/
 local.json
 local.tmp
+/plans/
 *.log
 .venv/
 .artwork/
