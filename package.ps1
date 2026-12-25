@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = '0.17.0',
+    [string] $Version = '0.18.0',
     [switch] $PortableOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +28,8 @@ try {
         '--add-data', "$PSScriptRoot\builds\flash.zip:builds",
         '--add-data', "$PSScriptRoot\builds\bleed.zip:builds",
         '--add-data', "$PSScriptRoot\demo.xml:.",
+        '--add-data', "$PSScriptRoot\extension\manifest.json:extension",
+        '--add-data', "$PSScriptRoot\extension\select.css:extension",
         '--exclude-module', 'tkinter', '--exclude-module', 'PIL',
         '--exclude-module', 'PySide6.QtNetwork', '--exclude-module', 'PySide6.QtOpenGL',
         '--exclude-module', 'PySide6.QtQml'

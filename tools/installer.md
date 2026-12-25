@@ -7,11 +7,11 @@
 репозитория упакуйте его в MSI для той же версии.
 
 ```powershell
-.\.venv\Scripts\python.exe -B tools\installer.py 0.17.0
+.\.venv\Scripts\python.exe -B tools\installer.py 0.18.0
 ```
 
-Источник — только `dist\0.17.0\PoE2Track-Windows-x64.zip`. Установщик
-`PoE2Track-Setup-0.17.0-x64.msi` и контрольная сумма `.msi.sha256`
+Источник — только `dist\0.18.0\PoE2Track-Windows-x64.zip`. Установщик
+`PoE2Track-Setup-0.18.0-x64.msi` и контрольная сумма `.msi.sha256`
 появятся рядом. Для тестовой сборки добавьте `--test`, тогда все выходные
 файлы попадут в `build\installer-test`.
 
@@ -31,7 +31,7 @@
 Укажите уже собранную тестовую версию в переменной `$version`.
 
 ```powershell
-$version = '0.17.0'
+$version = '0.18.0'
 $d = (Resolve-Path .\build\installer-test).Path
 $m = Join-Path $d "PoE2Track-Setup-$version-x64.msi"
 $out = Join-Path $d ("extract-" + [guid]::NewGuid().ToString("N"))

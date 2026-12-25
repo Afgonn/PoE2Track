@@ -1,0 +1,30 @@
+/* Native, atomic text selection on the item description only.
+   Avoid the seller, message, travel, and filter controls in adjacent columns. */
+:is(.resultset, .results) .row[data-id] :is(.item-popup, .itemBoxContent) {
+    -webkit-user-select: all !important;
+    user-select: all !important;
+}
+:is(.resultset, .results) .row[data-id] :is(.item-popup, .itemBoxContent):hover {
+    outline: 1px solid #d5ab68;
+    outline-offset: 1px;
+}
+/* Browser-generated label inside the selection area, never part of copied text. */
+:is(.resultset, .results) .row[data-id] :is(.item-popup, .itemBoxContent)::after {
+    content: "Выделить лот   ·   PoE2Track";
+    display: block;
+    box-sizing: border-box;
+    width: fit-content;
+    margin: 6px auto;
+    padding: 3px 14px;
+    border: 1px solid #947249;
+    background: #281e18;
+    color: #ffda87;
+    font: 600 13px/20px "Segoe UI", sans-serif;
+    cursor: pointer;
+    -webkit-user-select: all;
+    user-select: all;
+}
+:is(.resultset, .results) .row[data-id] :is(.item-popup, .itemBoxContent) ::selection {
+    background: #62451c;
+    color: #fff5d4;
+}

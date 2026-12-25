@@ -43,6 +43,7 @@ from theme import STYLE, Portrait, RailButton, glyph
 from gear_details import gear_summary
 from trade import search as trade_search
 from trade_dialog import TradeDialog
+from trade_drop import TradeDrop
 
 
 def layout(parent=None,h=False,pad=0,gap=8):
@@ -289,6 +290,10 @@ class Window(QWidget):
         self.find_card=ComparisonCard()
         self.pending_gear=self.equip_hot=None
         self.actions=LootActions()
+        self.trade_drop=TradeDrop()
+        self.trade_drop.dropped.connect(self.drop_listing)
+        self.trade_drop.compare.clicked.connect(self.check_listing)
+        self.trade_drop.help.clicked.connect(self.extension_help)
         self.actions.hover.connect(self.hover_actions)
         self.actions.choose.connect(self.choose_slot)
         self.actions.commit.connect(self.card_action)
@@ -622,8 +627,16 @@ class Window(QWidget):
         self.tally.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         self.tally.setAlignment(Qt.AlignmentFlag.AlignCenter)
         west.addWidget(self.tally)
+        trade_links=layout(h=True,gap=2)
+        right.addLayout(trade_links)
         self.grade_help=button("Как оценить вещь",self.explain_gear,"flat")
-        right.addWidget(self.grade_help)
+        self.drop_btn=button("Лоты поверх окон",self.toggle_drop,"flat")
+        self.drop_btn.setToolTip("Перетащите текст с Trade на плавающую кнопку. Нажмите ? на ней для настройки расширения.")
+        self.drop_btn.setCheckable(True)
+        self.trade_drop.closed.connect(lambda:self.drop_btn.setChecked(False))
+        for link in (self.grade_help,self.drop_btn):
+            link.setStyleSheet("font-size:13px;padding:5px 2px")
+            trade_links.addWidget(link,1)
         self.resize_panels()
 
     def change_view(self,ledger):
@@ -685,6 +698,7 @@ class Window(QWidget):
         s=self.s
         if self.pending_gear and not self.pending_gear.current(s):self.dismiss_result()
         self.dashboard.setVisible(not s.empty)
+        if s.empty and self.trade_drop.isVisible():self.trade_drop.close()
         self.landing.setVisible(s.empty)
         self.saved_builds.setVisible(bool(s.books))
         self.toggle_btn.setEnabled(not s.empty)
@@ -906,6 +920,7 @@ class Window(QWidget):
             self.show_edit_hint()
         self.analysis_button.setVisible(self.kind==GEAR)
         self.grade_help.setVisible(self.kind==GEAR)
+        self.drop_btn.setVisible(self.kind==GEAR)
         self.clip.setVisible(not tree)
         self.tree_list.setVisible(tree)
         self.stack.setCurrentIndex(int(tree))
@@ -1585,6 +1600,7 @@ class Window(QWidget):
         self.tip.close()
         self.clear_actions()
         self.actions.close()
+        self.trade_drop.close()
         self.find_card.close()
         self.toast.close()
         self.hud.close()
@@ -1954,6 +1970,31 @@ class Window(QWidget):
         if self.s.empty or QApplication.activeModalWidget():return
         self.show_result(QApplication.clipboard().text(),trade=True)
 
+    def toggle_drop(self):
+        if self.trade_drop.isVisible():
+            self.trade_drop.close()
+        elif not self.s.empty:
+            self.trade_drop.present(self.find_area(),self.s.find_x<50)
+            self.drop_btn.setChecked(True)
+
+    def drop_listing(self,raw):
+        if self.s.empty or QApplication.activeModalWidget():return
+        self.show_result(raw,trade=True,dropped=True)
+
+    def extension_help(self):
+        folder=ROOT/"extension"
+        d,box=self.dialog("Лоты поверх окон")
+        box.addWidget(text("Перетащите выделенный текст одного предмета на панель. Или нажмите Ctrl+C и «Сравнить из буфера». За заголовок панель можно переместить.",14,WHITE,False,True))
+        box.addWidget(text("Выделение в один щелчок  ·  Chrome и Edge",16,GOLD,True))
+        box.addWidget(text("1. Откройте chrome://extensions или edge://extensions и включите режим разработчика.\n\n2. Нажмите «Загрузить распакованное расширение» и выберите эту папку целиком.\n\n3. Обновите страницу выдачи Trade и нажмите «Выделить лот» под описанием. Если выделился весь лот, перетащите его на панель. Если нет, выделите описание вручную.",14,WHITE,False,True))
+        path=text(str(folder),13,GOLD,False,True)
+        path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.addWidget(path)
+        box.addWidget(button("Открыть папку расширения",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))),"primary"))
+        box.addWidget(text("Расширение меняет только стили. Оно не читает лоты и не передаёт их в программу. Цена вне описания может не попасть в выделение.",13,GRAY,False,True))
+        box.addWidget(button("Закрыть",d.accept))
+        d.exec()
+
     def clear_actions(self):
         self.pending_gear=None
         self.actions.hide()
@@ -2045,7 +2086,7 @@ class Window(QWidget):
         area=self.find_area()
         return area.adjusted(0,0,0,-self.actions.height()) if self.pending_gear else area
 
-    def show_result(self,raw,example=None,*,trade=False):
+    def show_result(self,raw,example=None,*,trade=False,dropped=False):
         self.clear_actions()
         s=example or self.s
         source=now("Пример" if example else "Буфер")
@@ -2056,7 +2097,7 @@ class Window(QWidget):
             lot=None
             if not example and (trade or looks_like_listing(raw)):
                 lot=listing(raw,CLASSES,self.pick if trade else None)
-                source=now("Trade · буфер")
+                source=now("Trade · перетаскивание" if dropped else "Trade · буфер")
                 row,verdict,item,report=compare_gear(lot.item,s.rows,self.pick,lot.slot,
                                                     weapon_set=s.weapon_set,options=options)
             else:
@@ -2262,6 +2303,7 @@ class Window(QWidget):
         box.addWidget(button("Прочитать буфер и проверить",check,"primary"))
         box.addWidget(text("На Trade выделите один лот от названия до цены и нажмите Ctrl+C. Сравнение лота не меняет экипировку.",13,GRAY,False,True))
         box.addWidget(button("Сравнить лот из буфера",lambda:(d.accept(),self.check_listing())))
+        box.addWidget(button("Расширение для Chrome и Edge…",self.extension_help,"flat"))
         lot_shortcut=QCheckBox("Сравнивать лоты по Ctrl+Alt+Shift+F9")
         lot_shortcut.setChecked(self.s.lot_shortcut)
         def bind_lot(on):

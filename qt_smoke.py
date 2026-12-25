@@ -314,6 +314,32 @@ def run(w,app):
     assert s.copies["Boots1"]==saved_boots and not w.pending_gear
     report["trade_preview"]=True
     report["trade_shortcut"]=bool(w.lot_hot and w.lot_hot.bound)
+    from PySide6.QtCore import QMimeData, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    t=w.trade_drop
+    t.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.drop_btn.click()
+    assert t.isVisible() and t.grab().save(str(directory/"drop-trade.png"))
+    data=QMimeData()
+    args=(Qt.DropAction.CopyAction,data,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
+    data.setUrls([QUrl("https://example.org/")])
+    ev=QDragEnterEvent(QPoint(50,30),*args)
+    app.sendEvent(t,ev)
+    assert not ev.isAccepted() and not w.pending_gear
+    data.clear()
+    data.setText(lot.split("~b/o")[0].strip())
+    ev=QDragEnterEvent(QPoint(50,30),*args)
+    app.sendEvent(t,ev)
+    assert ev.isAccepted() and t.property("ready")
+    ev=QDropEvent(QPointF(50,30),*args)
+    app.sendEvent(t,ev)
+    assert ev.isAccepted() and w.pending_gear.listing and w.pending_gear.slot=="Boots1"
+    assert w.pending_gear.source.name=="Trade · перетаскивание" and s.copies["Boots1"]==saved_boots
+    assert not w.equip_hot and not t.property("ready")
+    w.dismiss_result()
+    t.close()
+    assert not w.drop_btn.isChecked()
+    report["drop_trade"]=True
     assert w.grab().save(str(directory/"rating.png"))
     assert w.analysis_button.isVisible()
     # Synthetic replacement, compared with the equipped pair, never auto-equipped.
