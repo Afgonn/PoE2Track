@@ -1983,15 +1983,51 @@ class Window(QWidget):
 
     def extension_help(self):
         folder=ROOT/"extension"
-        d,box=self.dialog("Лоты поверх окон")
-        box.addWidget(text("Перетащите выделенный текст одного предмета на панель. Или нажмите Ctrl+C и «Сравнить из буфера». За заголовок панель можно переместить.",14,WHITE,False,True))
-        box.addWidget(text("Выделение в один щелчок  ·  Chrome и Edge",16,GOLD,True))
-        box.addWidget(text("1. Откройте chrome://extensions или edge://extensions и включите режим разработчика.\n\n2. Нажмите «Загрузить распакованное расширение» и выберите эту папку целиком.\n\n3. Обновите страницу выдачи Trade и нажмите «Выделить лот» под описанием. Если выделился весь лот, перетащите его на панель. Если нет, выделите описание вручную.",14,WHITE,False,True))
-        path=text(str(folder),13,GOLD,False,True)
-        path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        d,box=self.dialog("Расширение для PoE2 Trade")
+        try:
+            version=json.loads((folder/"manifest.json").read_text("utf8"))["version"]
+            if not all((folder/name).is_file() for name in ("copy.js","select.css")):
+                raise FileNotFoundError
+        except (OSError,ValueError,TypeError,KeyError):
+            QMessageBox.warning(self,"Расширение Trade","Не хватает файлов расширения. Восстановите установку PoE2Track.")
+            d.deleteLater()
+            return
+        box.addWidget(text(f"В комплекте  ·  {version}",13,GOLD,True))
+        shortcut="Ctrl+Alt+Shift+F9 или " if self.lot_hot and self.lot_hot.bound else ""
+        box.addWidget(text(f"После подключения нажмите «Скопировать лот» под предметом, затем {shortcut}«Сравнить из буфера». Можно и перетащить выделение на панель.",14,WHITE,False,True))
+        box.addWidget(text("1   Откройте страницу расширений в браузере",16,GOLD,True,True))
+        urls={"Chrome":"chrome://extensions/","Edge":"edge://extensions/",
+              "Brave":"brave://extensions/","Vivaldi":"vivaldi://extensions/"}
+        row=layout(h=True)
+        box.addLayout(row)
+        browser=combo(list(urls))
+        row.addWidget(browser,1)
+        def copy_value(widget,value):
+            QApplication.clipboard().setText(value)
+            widget.setText("Скопировано")
+        address=button("",lambda:copy_value(address,urls[browser.currentText()]))
+        def update_address():
+            address.setText("Копировать "+urls[browser.currentText()])
+        address.clicked.connect(lambda:QTimer.singleShot(1700,address,update_address))
+        browser.currentIndexChanged.connect(update_address)
+        update_address()
+        row.addWidget(address,2)
+        box.addWidget(text("Вставьте адрес в адресную строку. Включите режим разработчика и нажмите «Загрузить распакованное расширение».",14,WHITE,False,True))
+        box.addWidget(text("2   Выберите папку расширения",16,GOLD,True))
+        path=QLineEdit(str(folder))
+        path.setReadOnly(True)
+        path.setCursorPosition(0)
+        path.setToolTip(str(folder))
         box.addWidget(path)
-        box.addWidget(button("Открыть папку расширения",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))),"primary"))
-        box.addWidget(text("Расширение меняет только стили. Оно не читает лоты и не передаёт их в программу. Цена вне описания может не попасть в выделение.",13,GRAY,False,True))
+        controls=layout(h=True)
+        box.addLayout(controls)
+        copy_path=button("Копировать путь",lambda:copy_value(copy_path,str(folder)),"primary")
+        copy_path.clicked.connect(lambda:QTimer.singleShot(1700,copy_path,lambda:copy_path.setText("Копировать путь")))
+        controls.addWidget(copy_path,1)
+        controls.addWidget(button("Открыть папку",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))),1)
+        box.addWidget(text("Уже подключали из этой папки?",16,GOLD,True))
+        box.addWidget(text("Нажмите ↻ на карточке PoE2Track в браузере. После установки или обновления нажмите F5 на открытой вкладке Trade один раз.",14,WHITE,False,True))
+        box.addWidget(text("Копирование заменяет содержимое буфера. Если браузер его заблокировал, нажмите Ctrl+C. Цена вне описания не копируется.",13,GRAY,False,True))
         box.addWidget(button("Закрыть",d.accept))
         d.exec()
 
@@ -2303,7 +2339,7 @@ class Window(QWidget):
         box.addWidget(button("Прочитать буфер и проверить",check,"primary"))
         box.addWidget(text("На Trade выделите один лот от названия до цены и нажмите Ctrl+C. Сравнение лота не меняет экипировку.",13,GRAY,False,True))
         box.addWidget(button("Сравнить лот из буфера",lambda:(d.accept(),self.check_listing())))
-        box.addWidget(button("Расширение для Chrome и Edge…",self.extension_help,"flat"))
+        box.addWidget(button("Подключить расширение Trade…",self.extension_help,"flat"))
         lot_shortcut=QCheckBox("Сравнивать лоты по Ctrl+Alt+Shift+F9")
         lot_shortcut.setChecked(self.s.lot_shortcut)
         def bind_lot(on):

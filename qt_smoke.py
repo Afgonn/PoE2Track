@@ -339,6 +339,18 @@ def run(w,app):
     w.dismiss_result()
     t.close()
     assert not w.drop_btn.isChecked()
+    def capture_extension():
+        dialog=app.activeModalWidget()
+        if dialog:
+            try:
+                browser=dialog.findChild(QComboBox)
+                browser.setCurrentText("Brave")
+                assert any("brave://extensions/" in b.text() for b in dialog.findChildren(QPushButton))
+                report["extension_setup"]=dialog.grab().save(str(directory/"extension-setup.png"))
+            finally:dialog.reject()
+    QTimer.singleShot(90,capture_extension)
+    w.extension_help()
+    assert report.get("extension_setup")
     report["drop_trade"]=True
     assert w.grab().save(str(directory/"rating.png"))
     assert w.analysis_button.isVisible()

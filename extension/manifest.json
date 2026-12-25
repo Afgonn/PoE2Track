@@ -1,16 +1,21 @@
 {
   "manifest_version": 3,
   "name": "PoE2Track · Выделение лота",
-  "description": "Выделяйте описание лота целиком для ручного перетаскивания или копирования. Только оформление страницы.",
-  "version": "1.0.0",
+  "description": "Выделение и копирование одного описания на Trade по нажатию. Сравните его в PoE2Track через Ctrl+Alt+Shift+F9.",
+  "version": "1.1.0",
   "content_scripts": [
     {
       "matches": [
-        "https://pathofexile2.com/trade/search/poe2/*",
-        "https://www.pathofexile2.com/trade/search/poe2/*",
-        "https://www.pathofexile.com/trade2/search/poe2/*",
-        "https://ru.pathofexile.com/trade2/search/poe2/*"
+        "https://pathofexile2.com/trade",
+        "https://pathofexile2.com/trade/*",
+        "https://www.pathofexile2.com/trade",
+        "https://www.pathofexile2.com/trade/*",
+        "https://www.pathofexile.com/trade2",
+        "https://www.pathofexile.com/trade2/*",
+        "https://ru.pathofexile.com/trade2",
+        "https://ru.pathofexile.com/trade2/*"
       ],
+      "js": ["copy.js"],
       "css": ["select.css"]
     }
   ]

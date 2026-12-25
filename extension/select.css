@@ -8,12 +8,12 @@
     outline: 1px solid #d5ab68;
     outline-offset: 1px;
 }
-/* Browser-generated label inside the selection area, never part of copied text. */
-:is(.resultset, .results) .row[data-id] :is(.item-popup, .itemBoxContent)::after {
-    content: "Выделить лот   ·   PoE2Track";
+/* Generated text stays out of the selected description. */
+:is(.resultset, .results) .row[data-id] button.poe2track-copy {
     display: block;
     box-sizing: border-box;
     width: fit-content;
+    height: auto;
     margin: 6px auto;
     padding: 3px 14px;
     border: 1px solid #947249;
@@ -21,8 +21,18 @@
     color: #ffda87;
     font: 600 13px/20px "Segoe UI", sans-serif;
     cursor: pointer;
-    -webkit-user-select: all;
-    user-select: all;
+    -webkit-user-select: none;
+    user-select: none;
+}
+button.poe2track-copy::after {
+    content: attr(aria-label);
+}
+button.poe2track-copy:is(:hover, :focus-visible) {
+    outline: 1px solid #ffda87;
+}
+.row[data-id] button.poe2track-copy[data-ok] {
+    color: #b6dcac;
+    background: #21382f;
 }
 :is(.resultset, .results) .row[data-id] :is(.item-popup, .itemBoxContent) ::selection {
     background: #62451c;

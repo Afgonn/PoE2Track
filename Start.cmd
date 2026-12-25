@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 setlocal
-set "app=%~dp0dist\0.18.0\PoE2Track"
+set "app=%~dp0dist\0.19.0\PoE2Track"
 if exist "%app%\PoE2Track.exe" (
   start "" /d "%app%" "%app%\PoE2Track.exe"
   exit /b
