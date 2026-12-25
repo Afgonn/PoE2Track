@@ -20,7 +20,7 @@ _LEVEL = re.compile(r"\b(?:уровень|level)\s*:?\s*(\d+)", re.I)
 _ATTR_LINE = re.compile(r"^(сила|ловкость|интеллект|str|dex|int|strength|dexterity|intelligence)\s*:\s*(\d+)")
 _ATTR = re.compile(r"\b(\d+)\s*(сил(?:а|ы)?|ловк(?:ость|ости)?|инт(?:еллект|еллекта)?|str(?:ength)?|dex(?:terity)?|int(?:elligence)?)\b")
 _ATTR_KEY = {"сил":"str", "лов":"dex", "инт":"int"}
-_HEADER = {
+ITEM_HEADERS = {
     "физический урон": "физический урон оружия", "physical damage": "физический урон оружия",
     "атак в секунду": "атак в секунду", "attacks per second": "атак в секунду",
     "шанс крит. попадания": "шанс крит. попадания", "critical hit chance": "шанс крит. попадания",
@@ -30,6 +30,7 @@ _HEADER = {
     "урон от молнии": "урон от молнии", "lightning damage": "урон от молнии",
     "урон от холода": "урон от холода", "cold damage": "урон от холода",
     "урон от огня": "урон от огня", "fire damage": "урон от огня",
+    "шанс блока": "шанс блока", "block chance": "шанс блока",
 }
 _DEFENCE = {"# to maximum life", "#% increased maximum life", "# to maximum energy shield",
             "# to spirit", "# to strength", "# to dexterity", "# to intelligence",
@@ -60,7 +61,7 @@ _LABELS = {
 }
 
 
-def _read(item):
+def read_item_stats(item):
     # Keep header totals separate from affixes. A damage total is not an added damage roll.
     numeric = {}
     unknown = []
@@ -86,10 +87,10 @@ def _read(item):
                 req[_ATTR_KEY.get(name[:3],name[:3])] = int(value)
             continue
         head, _, tail = clean.partition(":")
-        if head in _HEADER:
+        if head in ITEM_HEADERS:
             values = re.findall(r"\d+(?:[.,]\d+)?",tail)
             if len(values) in (1,2):
-                numeric[_HEADER[head]] = tuple(float(v.replace(",",".")) for v in values)
+                numeric[ITEM_HEADERS[head]] = tuple(float(v.replace(",",".")) for v in values)
                 continue
         unknown.append(clean)
     return numeric, sorted(unknown), req
@@ -97,7 +98,7 @@ def _read(item):
 
 def physical_dps(item):
     if not item or item.partial:return None
-    values=_read(item)[0]
+    values=read_item_stats(item)[0]
     damage=values.get("физический урон оружия",())
     aps=values.get("атак в секунду",())
     if len(damage)==2 and len(aps)==1 and 0<=damage[0]<=damage[1] and aps[0]>0:
@@ -138,7 +139,7 @@ def _compare(before, after, weights, partial):
                 risk = "Снизится бонус к энергетическому щиту."
             elif weights.get(key,0)>=4:
                 risk = "Одно из главных свойств станет слабее."
-            elif key in _HEADER.values():
+            elif key in ITEM_HEADERS.values():
                 risk = "Снизится один из базовых параметров вещи."
         priority = (bool(risk),weights.get(key,0),special,lower)
         increase=bool(b and (not a or any(y>x for x,y in zip(a,b))))
@@ -167,8 +168,8 @@ def advice(row, equipped, candidate, report, level=None):
     if equipped is None:
         return Advice("Нет надетой вещи","Скопируйте надетую вещь через Ctrl+C и сохраните её в этом слоте.","neutral")
 
-    before,unread_old,previous_req = _read(equipped)
-    after,unread_new,req = _read(candidate)
+    before,unread_old,previous_req = read_item_stats(equipped)
+    after,unread_new,req = read_item_stats(candidate)
     partial = candidate.partial or equipped.partial
     weights = {target_stat(a.target)[0]:a.weight for a in report.affixes} if report else {}
     changes,risk = _compare(before,after,weights,partial or not before or not after)

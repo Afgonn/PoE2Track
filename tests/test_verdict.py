@@ -5,7 +5,7 @@ import unittest
 from equipment import evaluate
 from model import GEAR, Entry, Row, NEED
 from sources import pob_item
-from upgrade import advice, _read
+from upgrade import advice, read_item_stats
 
 
 ITEMS = (Path(__file__).parent / "fixtures/items_ru.txt").read_text("utf8").strip().split("\n\n")
@@ -25,10 +25,10 @@ class VerdictTest(unittest.TestCase):
     def test_numeric_headers_and_requirements_are_not_modifiers(self):
         for key, raw in zip(("Weapon1", "Amulet1", "Belt1"), ITEMS):
             with self.subTest(key=key):
-                self.assertEqual(_read(pob_item(key, raw))[1], [])
+                self.assertEqual(read_item_stats(pob_item(key, raw))[1], [])
         item = replace(self.new, mods=("+40 to maximum Life", "Requires Level 12", "Item Level: 91",
                                       "Strength: 20", "Quality: +10%"))
-        self.assertEqual(_read(item)[2], {"level": 12, "str": 20})
+        self.assertEqual(read_item_stats(item)[2], {"level": 12, "str": 20})
         self.assertEqual(self.compare(self.old, item).title, "Проверьте характеристики")
         item = replace(item, mods=("Requires Level 12", "+30 to Dexterity"))
         self.assertEqual(evaluate(self.plan, item).score, 0)

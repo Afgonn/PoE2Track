@@ -38,7 +38,10 @@ from session import now
 from modifiers import russian,translated
 from visuals import Board,PassiveMap,TreeProgress,PageTransition,Art,names,item_name,COLORS,WHITE,GOLD,GRAY,MINT,NODES,ALIASES,SYMBOL
 
-from theme import STYLE, Portrait, RailButton, glyph, gear_summary
+from theme import STYLE, Portrait, RailButton, glyph
+from gear_details import gear_summary
+from trade import search as trade_search
+from trade_dialog import TradeDialog
 
 
 def layout(parent=None,h=False,pad=0,gap=8):
@@ -523,6 +526,7 @@ class Window(QWidget):
         self.board=Board(self.art)
         self.board.setObjectName("board")
         self.board.selected.connect(self.select)
+        self.board.trade.connect(self.open_trade)
         self.board.empty_hand.connect(self.copy_item)
         self.board.hovered.connect(self.hover_item)
         self.scroll=QScrollArea()
@@ -567,6 +571,12 @@ class Window(QWidget):
         self.meter.setTextVisible(False)
         self.meter.setFixedHeight(3)
         right.addWidget(self.meter)
+        trade_actions=layout(h=True,gap=6)
+        self.trade_btn=button("PoE2 Trade ↗",lambda:self.open_trade(self.pick),"primary")
+        self.trade_options=button("Фильтры…",lambda:self.open_trade(self.pick,True))
+        trade_actions.addWidget(self.trade_btn,1)
+        trade_actions.addWidget(self.trade_options)
+        right.addLayout(trade_actions)
         controls=layout(h=True,gap=0)
         right.addLayout(controls)
         self.modes={}
@@ -589,7 +599,7 @@ class Window(QWidget):
         self.details.setOpenLinks(False)
         self.details.setOpenExternalLinks(False)
         self.details.setMinimumWidth(0)
-        right.insertWidget(4,self.details,1)
+        right.insertWidget(5,self.details,1)
         self.tree_list=QListWidget()
         self.tree_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree_list.setIconSize(QSize(26,26))
@@ -1038,9 +1048,48 @@ class Window(QWidget):
         self.select(self.pick)
         scroll.setValue(pos)
 
+    def trade_buttons(self,row):
+        show=bool(row and row.entry.kind==GEAR and not row.outside)
+        self.trade_btn.setVisible(show)
+        self.trade_options.setVisible(show)
+        if not show:return
+        plan=trade_search(row.entry,self.s.trade_flexible)
+        self.trade_btn.setEnabled(plan.available)
+        self.trade_options.setText("Фильтры…" if not plan.skipped else f"Фильтры · −{len(plan.skipped)}")
+        self.trade_options.setToolTip("Выбрать лигу, базу и минимальные значения. Проверить пропущенные свойства.")
+        tip="Двойной клик по предмету билда открывает Trade · "+self.s.trade_league
+        if plan.unique:tip+="\nУникальный предмет по имени"
+        elif plan.base and (self.s.trade_exact or not plan.filters):tip+="\nТочная база · "+plan.base
+        elif plan.filters:tip+="\nПо категории предмета"
+        else:tip="Для поиска не хватает данных в билде."
+        self.trade_btn.setToolTip(tip+"".join("\n• "+f.label for f in plan.filters))
+
+    def open_trade(self,row,options=False):
+        if not row or row.entry.kind!=GEAR or row.outside:return
+        self.cancel_hover()
+        plan=trade_search(row.entry,self.s.trade_flexible)
+        if options or not plan.available or (plan.skipped and not plan.filters):
+            dialog=TradeDialog(self,row.entry,self.s)
+            accepted=dialog.exec()
+            if not accepted:
+                dialog.deleteLater()
+                return
+            self.s.trade_league=dialog.league.currentText().strip()
+            self.s.trade_exact=dialog.exact.isChecked()
+            self.s.trade_flexible=dialog.flexible.isChecked()
+            self.s.save()
+            self.trade_buttons(self.pick)
+            link=dialog.link
+            dialog.deleteLater()
+        else:
+            link=plan.url(self.s.trade_league,self.s.trade_exact)
+        if not QDesktopServices.openUrl(QUrl(link)):
+            QMessageBox.warning(self,"PoE2 Trade","Не удалось открыть браузер. Проверьте браузер по умолчанию в Windows.")
+
     def select(self,row):
         if not row or self.pick is not row:self.expanded=False
         self.pick=row
+        self.trade_buttons(row)
         self.side_heading.setText(names(row.entry)[0] if row and self.kind==GEAR else "Статус")
         self.side_heading.setToolTip("ПКМ по позиции для быстрой смены статуса")
         self.meter.hide()
@@ -1077,11 +1126,11 @@ class Window(QWidget):
         have=s.actual.get(e.identity)
         if e.kind==GEAR:
             actual=(have.display_name or have.unique or have.item) if have else ""
-            self.subject.setText(actual or sub or title)
-            subtitle="Цель этапа"
-            if have:
-                subtitle=have.item if have.item and have.item!=actual else "На персонаже"
-            self.alt.setText(subtitle)
+            self.subject.setText((actual or sub or title) if row.outside else (sub or title))
+            self.side_heading.setText(title+("  ·  вне билда" if row.outside else "  ·  цель"))
+            rarity=row.rating.rarity if row.rating else ""
+            equipped="  ·  ".join(dict.fromkeys(filter(None,[rarity,actual,have.item]))) if have else ""
+            self.alt.setText("Надето   "+(equipped or "нет данных"))
         match={NEED:"Не хватает",OK:"Совпадает",FIT:"Подходит",ABSENT:"Нет у персонажа",EARLY:f"Рано  ·  с уровня {e.start}",EXTRA:"Вне выбранного этапа",UNKNOWN:"Укажите надетую вещь" if e.kind==GEAR else "Проверьте источник персонажа",
                PLAN:"По плану"+(f" с уровня {e.start}" if e.start else ""),NEW:"Добавлено на этом этапе",REVISED:"Изменились требования"}[row.state]
         if e.kind==GEAR:
@@ -1135,21 +1184,15 @@ class Window(QWidget):
             grade=row.rating
             if manual and grade.score is not None:
                 part("ОЦЕНКА СВОЙСТВ",f"{grade.score} / 100   ·   {grade.verdict}",GOLD)
-            if have and (sub or e.unique):
-                parts.append(line_html("Цель этапа   ·   "+(sub or e.unique),GRAY))
+            parts.append(gear_summary(e,grade,have))
             if grade.blocked or e.unique or not grade.affixes:
                 part("ЧТО ВАЖНО",grade.tip)
-            if grade.affixes:
-                parts.append(gear_summary(grade,have))
             if e.note and e.source:
                 part("ИСТОЧНИК",e.note)
             elif e.note and not e.mods and not e.unique:
                 part("ПОДСКАЗКА АВТОРА",translated(e.note))
             if not have and e.mods:
                 part("КАК ПРОВЕРИТЬ","Скопируйте вещь в игре через Ctrl+C и нажмите «Проверить находку».")
-            if have and e.key.startswith(("Weapon","Offhand")):
-                dps=physical_dps(have)
-                if dps is not None:parts.append(line_html(f"Физ. DPS оружия   ·   {dps:.1f}",GRAY))
             if grade.affixes or have:
                 parts.append('<p style="margin-top:16px"><a href="details" style="color:#e4c28a;text-decoration:none">'
                              +("−   Скрыть подробности" if self.expanded else "+   Как рассчитано и все свойства")+"</a></p>")
@@ -2252,7 +2295,7 @@ class Window(QWidget):
         for heading,body in [
             ("1    Выберите билд и акт","Смотрите навыки и их поддержки, вещи и дерево. «Что нового» показывает добавления и изменения по сравнению с предыдущим этапом. Для встроенной помощи нажмите «Подсказки в игре»."),
             ("2    Подключите уровень по желанию","Нажмите на портрет слева и введите имя героя. Журнал игры сообщает о повышении уровня, но не показывает надетые вещи, камни, взятые узлы и процент опыта."),
-            ("3    Сравните находку","Экипировку можно смотреть в инвентаре или списке. Скопируйте вещь через Ctrl+C и нажмите «Проверить находку» или Ctrl+Alt+F9. Когда наденете её в игре, нажмите «Сохранить как надетую» в карточке."),
+            ("3    Найдите и сравните вещь","Двойной щелчок по цели открывает PoE2 Trade. В «Фильтрах» выберите лигу и свойства. Скопируйте находку через Ctrl+C и нажмите «Проверить находку» или Ctrl+Alt+F9. Когда наденете её в игре, нажмите «Сохранить как надетую»."),
             ("4    Отмечайте прогресс","ПКМ по камню, вещи или узлу → «Есть» или «Нужно». Камни сохраняют статус в следующих актах при том же ранге и навыке. «Авто» снимает отметку с текущего этапа и дальше. Отметки вещей действуют на одном этапе."),
             ("5    Отметьте пассивки","Нажмите «Отмечать» и проведите по ветке с зажатой левой кнопкой. Начните с уже взятого узла, чтобы снять отметки. Стрелка отменяет одно действие. «Готово» возвращает просмотр. Узел сохранит отметку в следующих актах, пока остаётся в плане в том же наборе оружия."),
             ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Ctrl+Alt и F8 показывают панель, F5 меняет вид, F6 переключает раздел, F7 листает цели. Ctrl+Alt+F10 открывает панель отметок и возвращает прежний вид. Настройки открываются слева под разделами."),

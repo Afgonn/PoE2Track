@@ -237,6 +237,43 @@ def run(w,app):
     report["hover"]=True
     assert item.rating.good and not w.meter.isHidden() and w.meter.value()==item.rating.score
     assert "9% → 10%" in w.details.toPlainText()
+    assert "НАДЕТО" in w.details.toPlainText() and "Скорость передвижения" in w.details.toPlainText()
+    assert w.trade_btn.isEnabled() and w.trade_btn.isVisible()
+    assert w.inspector.grab().save(str(directory/"trade-inspector.png"))
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QDesktopServices, QMouseEvent
+    from trade import search as trade_search
+    links=[]
+    original=QDesktopServices.openUrl
+    try:
+        QDesktopServices.openUrl=lambda url:links.append(bytes(url.toEncoded()).decode()) or True
+        w.trade_btn.click()
+        left=Qt.MouseButton.LeftButton
+        w.board.mouseDoubleClickEvent(QMouseEvent(QEvent.Type.MouseButtonDblClick,
+            QPointF(pos),QPointF(w.board.mapToGlobal(pos)),left,left,Qt.KeyboardModifier.NoModifier))
+        assert links==[trade_search(item.entry).url(s.trade_league)]*2
+        def edit_trade():
+            dialog=app.activeModalWidget()
+            if not dialog:return
+            try:
+                dialog.league.setCurrentText("Standard")
+                dialog.flexible.setChecked(False)
+                dialog.exact.setChecked(True)
+                first=next(iter(dialog.inputs.values()))
+                first[1].setText("5")
+                dialog.grab().save(str(directory/"trade-filters.png"))
+                dialog.launch.click()
+            finally:
+                if dialog.isVisible():dialog.reject()
+        QTimer.singleShot(60,edit_trade)
+        w.trade_options.click()
+        strict=trade_search(item.entry,False)
+        options={i:f.minimum for i,f in enumerate(strict.filters)}
+        options[0]=5
+        assert len(links)==3 and links[-1]==strict.url("Standard",True,options)
+        report["trade"]=True
+    finally:
+        QDesktopServices.openUrl=original
     from PySide6.QtCore import QUrl
     w.details.anchorClicked.emit(QUrl("details"))
     assert w.expanded and "СОВПАДЕНИЕ С ЦЕЛЬЮ" in w.details.toPlainText()

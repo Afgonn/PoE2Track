@@ -184,6 +184,7 @@ class Transition(QVariantAnimation):
 
 class Board(QWidget):
     selected=Signal(object)
+    trade=Signal(object)
     hovered=Signal(object,object)
     empty_hand=Signal(str)
     def __init__(self,art):
@@ -396,6 +397,15 @@ class Board(QWidget):
             self.accent(row,self.pulse)
             self.selected.emit(row)
             self.update()
+
+    def mouseDoubleClickEvent(self,event):
+        if self.kind==GEAR and event.button()==Qt.MouseButton.LeftButton:
+            row=self.at(event.position())
+            if row and not row.outside:
+                self.hovered.emit(None,None)
+                self.trade.emit(row)
+            return
+        super().mouseDoubleClickEvent(event)
 
     def arrange_list(self,w):
         self.divider=None

@@ -13,6 +13,7 @@ from sources import Watch, Log, load, pob, pob_item, link_key, clipboard_item_te
 from guide import decorate, CLASSES
 from build_profile import profile
 from build_library import canonical, file_hands, matching_update, stage_key, with_hands
+from trade import LEAGUES, valid_league
 
 FLASH, BLEED, DEMO = ROOT/"builds/flash.zip", ROOT/"builds/bleed.zip", ROOT/"demo.xml"
 PRESETS = {FLASH:"Flash Step Eviscerate",BLEED:"Explosive Bleed"}
@@ -155,6 +156,9 @@ class Session:
         self.find_screen=-1
         self.weapon_set=1
         self.gear_list=False
+        self.trade_league=LEAGUES[0]
+        self.trade_exact=False
+        self.trade_flexible=True
         self.hud_options={}
         self.observed={}
         self.marks={}
@@ -186,6 +190,10 @@ class Session:
                 self.release_auto=cfg.get("release_auto",True) is True
                 self.animations=cfg.get("animations") is not False
                 self.gear_list=cfg.get("gear_list") is True
+                if valid_league(cfg.get("trade_league")):
+                    self.trade_league=cfg["trade_league"]
+                self.trade_exact=cfg.get("trade_exact") is True
+                self.trade_flexible=cfg.get("trade_flexible") is not False
                 self.quick=bool(cfg.get("quick",False))
                 for key,low,high in (("find_opacity",35,100),("find_seconds",2,20),
                                      ("find_x",0,100),("find_y",0,100),("find_screen",-1,99),("weapon_set",1,3)):
@@ -248,6 +256,7 @@ class Session:
         cfg=dict(books=self.books,build="" if self.empty else str(self.goal.path),stage=self.stage,library=self.library,catalog_auto=self.catalog_auto,release_auto=self.release_auto,animations=self.animations,quick=self.quick,demo_selected=self.demo,
                  find_opacity=self.find_opacity,find_seconds=self.find_seconds,find_x=self.find_x,find_y=self.find_y,
                  find_screen=self.find_screen,weapon_set=self.weapon_set,gear_list=self.gear_list,equipment=self._equipment,
+                 trade_league=self.trade_league,trade_exact=self.trade_exact,trade_flexible=self.trade_flexible,
                  name=self.name,log=str(self.log.path) if self.log else "",marks=self.marks,main_choices=self.main_choices,hud=self.hud_options,
                  hero=str(self.hero.path) if self.hero else "")
         self.config.parent.mkdir(parents=True,exist_ok=True)
