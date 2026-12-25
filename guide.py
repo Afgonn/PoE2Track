@@ -6,6 +6,7 @@ from catalog import label, in_set, SLOTS
 from model import GEAR, SKILL, EARLY, UNKNOWN, Entry, Row
 from sources import pob_item, clipboard_item_text
 from equipment import evaluate, WEAPON_ALIASES, OFFHAND_TYPES, weapon_class
+from trade_clipboard import listing, looks_like_listing
 
 PLAN="В плане"
 NEW="Новое"
@@ -87,6 +88,9 @@ def check_find(raw,rows,selected=None,*,details=False,weapon_set=None,options=No
     """Return a short verdict without recording anything on the character."""
     if not raw or len(raw)>32000:
         raise ValueError("Скопируйте вещь или камень в игре через Ctrl+C.")
+    if looks_like_listing(raw):
+        lot=listing(raw,CLASSES)
+        return compare_gear(lot.item,rows,selected,lot.slot,details=details,weapon_set=weapon_set,options=options)
     raw=clipboard_item_text(raw)
     lines=raw.splitlines()
     if not lines:
@@ -121,10 +125,16 @@ def check_find(raw,rows,selected=None,*,details=False,weapon_set=None,options=No
     if rarity in ("rare","unique","relic","редкий","уникальный") and (len(top)<2 or top[1].startswith("---")):
         raise ValueError("В скопированном предмете нет названия базы.")
     item=pob_item("",raw)
-    targets=[r for r in rows if r.entry.kind==GEAR and (weapon_set is None or in_set(r.entry.key,weapon_set))]
     key=next((k for k,variants in CLASSES.items() if item_class.replace("-"," ") in variants),None)
     if options is not None and not key and (family:=weapon_class(item)):
         key="Offhand" if family in OFFHAND_TYPES else "Weapon"
+    return compare_gear(item,rows,selected,key,details=details,weapon_set=weapon_set,options=options)
+
+
+def compare_gear(item,rows,selected,key,*,details=True,weapon_set=None,options=None):
+    item_class=item.item_class
+    choices={name.casefold() for name in (item.item,item.display_name) if name}
+    targets=[r for r in rows if r.entry.kind==GEAR and (weapon_set is None or in_set(r.entry.key,weapon_set))]
     by_name=[r for r in targets if (r.entry.unique or r.entry.item or (r.entry.note.splitlines() or [""])[0]).casefold() in choices]
     candidates=[r for r in targets if r.entry.key.startswith(key) or
                 (key=="Weapon" and r.entry.key.startswith("Offhand") and (r.entry.item or r in by_name))] if key else by_name

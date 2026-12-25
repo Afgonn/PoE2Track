@@ -296,6 +296,24 @@ def run(w,app):
             w.page_fx.clear()
             assert w.grab().save(str(directory/"gear-list.png"))
     report["gear_views"]=True
+    lot="SampleMail Sabatons\nBoots\nArmour: 25\n+6% to Lightning Resistance\n15% increased Movement Speed\n~b/o 3 exalted"
+    saved_boots=s.copies["Boots1"]
+    s.current.level=12
+    w.show_result(lot)
+    app.processEvents()
+    assert w.pending_gear.listing.price=="3 exalted"
+    assert w.find_card.content.candidate.item=="Mail Sabatons"
+    assert not w.equip_hot and not w.timeout.isActive()
+    assert w.find_card.goal_lines and "следующий лот" in w.actions.save.text()
+    w.commit_change()
+    assert s.copies["Boots1"]==saved_boots
+    capture_finding(w,directory/"trade-preview.png")
+    w.show_result(lot.replace("15%","5%"),trade=True)
+    assert w.find_card.new<w.find_card.old and not w.pending_gear.saved
+    w.actions.cancel.click()
+    assert s.copies["Boots1"]==saved_boots and not w.pending_gear
+    report["trade_preview"]=True
+    report["trade_shortcut"]=bool(w.lot_hot and w.lot_hot.bound)
     assert w.grab().save(str(directory/"rating.png"))
     assert w.analysis_button.isVisible()
     # Synthetic replacement, compared with the equipped pair, never auto-equipped.

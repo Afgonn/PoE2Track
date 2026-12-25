@@ -31,7 +31,8 @@ from upgrade import Advice, advice, physical_dps
 from build_profile import names_for, profile as analyze_stage, target_stat, effect_kind
 from modifiers import TERMS
 from session import Session,PRESETS,DEMO,APP_DIR,CONFIG
-from guide import find_client_log,PLAN,NEW,REVISED,GUIDE,save_stage,check_find
+from guide import find_client_log,PLAN,NEW,REVISED,GUIDE,save_stage,check_find,compare_gear,CLASSES
+from trade_clipboard import listing, looks_like_listing
 from sources import link_key, pob
 from build_library import canonical, downloaded, file_hands, matching_update, priority_hands
 from session import now
@@ -271,6 +272,7 @@ class Window(QWidget):
         self.editor=ProgressOverlay(self)
         self.restore_hud=False
         self.quick_hot=Hotkey(self.quick_check,288,0x78) if self.s.quick else None
+        self.lot_hot=Hotkey(self.check_listing,292,0x78,7) if self.s.lot_shortcut else None
         self.toast=QFrame(None,Qt.WindowType.Tool|Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowDoesNotAcceptFocus|Qt.WindowType.WindowTransparentForInput)
         self.toast.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.toast.setObjectName("hud")
@@ -289,7 +291,7 @@ class Window(QWidget):
         self.actions=LootActions()
         self.actions.hover.connect(self.hover_actions)
         self.actions.choose.connect(self.choose_slot)
-        self.actions.commit.connect(self.commit_change)
+        self.actions.commit.connect(self.card_action)
         self.actions.dismiss.connect(self.dismiss_result)
         self.tip=ItemCard()
         self.hover_row=None
@@ -574,8 +576,12 @@ class Window(QWidget):
         trade_actions=layout(h=True,gap=6)
         self.trade_btn=button("PoE2 Trade ↗",lambda:self.open_trade(self.pick),"primary")
         self.trade_options=button("Фильтры…",lambda:self.open_trade(self.pick,True))
+        self.lot_btn=button("Сравнить лот",self.check_listing)
+        for btn in (self.trade_options,self.lot_btn,self.trade_btn):
+            btn.setStyleSheet("padding:7px 4px;font-size:13px")
         trade_actions.addWidget(self.trade_btn,1)
         trade_actions.addWidget(self.trade_options)
+        trade_actions.addWidget(self.lot_btn)
         right.addLayout(trade_actions)
         controls=layout(h=True,gap=0)
         right.addLayout(controls)
@@ -1050,6 +1056,9 @@ class Window(QWidget):
 
     def trade_buttons(self,row):
         show=bool(row and row.entry.kind==GEAR and not row.outside)
+        self.lot_btn.setVisible(bool(row and row.entry.kind==GEAR))
+        self.lot_btn.setToolTip("Выделите один лот на сайте Trade от названия до цены, нажмите Ctrl+C и сравните без записи."+
+            ("\nCtrl+Alt+Shift+F9" if self.lot_hot and self.lot_hot.bound else ""))
         self.trade_btn.setVisible(show)
         self.trade_options.setVisible(show)
         if not show:return
@@ -1571,6 +1580,7 @@ class Window(QWidget):
         self.editor.close()
         if self.quick_hot:
             self.quick_hot.close()
+        if self.lot_hot:self.lot_hot.close()
         self.cancel_hover()
         self.tip.close()
         self.clear_actions()
@@ -1616,6 +1626,10 @@ class Window(QWidget):
         self.hud.options=hud_settings(restored.hud_options)
         self.set_motion(restored.animations)
         if restored.quick and not self.quick_hot:self.quick_hot=Hotkey(self.quick_check,288,0x78)
+        if restored.lot_shortcut and not self.lot_hot:self.lot_hot=Hotkey(self.check_listing,292,0x78,7)
+        if not restored.lot_shortcut and self.lot_hot:
+            self.lot_hot.close()
+            self.lot_hot=None
         if not restored.quick and self.quick_hot:
             self.quick_hot.close()
             self.quick_hot=None
@@ -1936,6 +1950,10 @@ class Window(QWidget):
         if dialog and dialog.objectName()!="findDialog":return
         self.show_result(QApplication.clipboard().text())
 
+    def check_listing(self):
+        if self.s.empty or QApplication.activeModalWidget():return
+        self.show_result(QApplication.clipboard().text(),trade=True)
+
     def clear_actions(self):
         self.pending_gear=None
         self.actions.hide()
@@ -1944,7 +1962,7 @@ class Window(QWidget):
             self.equip_hot=None
 
     def hover_actions(self,inside):
-        if not self.pending_gear or not self.find_active:return
+        if not self.pending_gear or not self.find_active or self.pending_gear.listing:return
         if inside:self.timeout.stop()
         else:self.timeout.start(1000*self.s.find_seconds)
 
@@ -1962,15 +1980,19 @@ class Window(QWidget):
         if self.equip_hot:self.equip_hot.close()
         self.equip_hot=None
         change=self.pending_gear
-        if not (change and self.quick_hot and self.quick_hot.bound):return
+        if not (change and not change.listing and self.quick_hot and self.quick_hot.bound):return
         undo=change.saved
         def trigger():
             if self.pending_gear is change and change.saved==undo:self.actions.save.click()
         self.equip_hot=Hotkey(trigger,291 if undo else 290,0x7a,7 if undo else 3)
 
+    def card_action(self):
+        if self.pending_gear and self.pending_gear.listing:self.check_listing()
+        else:self.commit_change()
+
     def commit_change(self):
         change=self.pending_gear
-        if not change or not self.actions.isVisible() or QApplication.activeModalWidget():return
+        if not change or change.listing or not self.actions.isVisible() or QApplication.activeModalWidget():return
         if not change.current(self.s):
             self.dismiss_result()
             return
@@ -2003,6 +2025,13 @@ class Window(QWidget):
         elif undone:
             decision=Advice("Замена отменена","Восстановлена прежняя запись." if before else
                             "Слот снова пуст.","neutral",decision.changes)
+        elif change.listing and before is None:
+            decision=Advice("Сравнение с этапом","Нет записи о надетой вещи. Сравнить можно только с целью билда."
+                            if not row.outside else "Для этого слота нет цели и надетой вещи.","neutral")
+        elif change.listing and change.listing.manual:
+            decision=Advice("Проверьте слот","Тип лота не распознан. Показан выбранный вручную слот.","caution",decision.changes)
+        elif change.listing and decision.tone=="better":
+            decision=Advice("Лот ближе к цели","По распознанным свойствам. Проверьте цену и особые эффекты перед покупкой.","better",decision.changes)
         elif before is None:
             decision=Advice("В слоте нет записи","Если вещь уже надета, сохраните её для следующих сравнений.",
                             "neutral")
@@ -2010,13 +2039,13 @@ class Window(QWidget):
         self.actions.configure(change,bool(self.equip_hot and self.equip_hot.bound))
         self.result_title.setText(decision.title)
         self.find_card.fill(Comparison(row,change.item,report,s.stage_label(s.stage),source,
-                                      row.entry.source or s.build.source,before,decision,change.saved),self.card_area())
+                                      row.entry.source or s.build.source,before,decision,change.saved,change.listing),self.card_area())
 
     def card_area(self):
         area=self.find_area()
         return area.adjusted(0,0,0,-self.actions.height()) if self.pending_gear else area
 
-    def show_result(self,raw,example=None):
+    def show_result(self,raw,example=None,*,trade=False):
         self.clear_actions()
         s=example or self.s
         source=now("Пример" if example else "Буфер")
@@ -2024,8 +2053,15 @@ class Window(QWidget):
         panel=self.toast
         options={}
         try:
-            row,verdict,item,report=check_find(raw,s.rows,self.pick,details=True,
-                                               weapon_set=s.weapon_set,options=options)
+            lot=None
+            if not example and (trade or looks_like_listing(raw)):
+                lot=listing(raw,CLASSES,self.pick if trade else None)
+                source=now("Trade · буфер")
+                row,verdict,item,report=compare_gear(lot.item,s.rows,self.pick,lot.slot,
+                                                    weapon_set=s.weapon_set,options=options)
+            else:
+                row,verdict,item,report=check_find(raw,s.rows,self.pick,details=True,
+                                                   weapon_set=s.weapon_set,options=options)
             self.result_title.setText("Предпросмотр" if example else "Проверка   ·   "+names(row.entry)[0])
             self.result_body.setText(translated(verdict))
             if item is not None:
@@ -2037,7 +2073,7 @@ class Window(QWidget):
                     equipped.source=source
                     decision=Advice("Пример · "+decision.title,"Проверьте положение окна и непрозрачность.",decision.tone,decision.changes)
                 if not example and row.entry.key in options:
-                    self.pending_gear=QuickChange(s,item,options,row.entry.key,source)
+                    self.pending_gear=QuickChange(s,item,options,row.entry.key,source,lot)
                     self.bind_equip_hot()
                     self.draw_change()
                 else:
@@ -2100,7 +2136,7 @@ class Window(QWidget):
         panel.show()
         panel.raise_()
         panel.repaint()
-        if not (self.pending_gear and self.actions.underMouse()):
+        if not (self.pending_gear and (self.pending_gear.listing or self.actions.underMouse())):
             self.timeout.start(1000*self.s.find_seconds if finding else 11000)
 
     def explain_build(self):
@@ -2224,6 +2260,21 @@ class Window(QWidget):
             d.accept()
             self.show_result(QApplication.clipboard().text())
         box.addWidget(button("Прочитать буфер и проверить",check,"primary"))
+        box.addWidget(text("На Trade выделите один лот от названия до цены и нажмите Ctrl+C. Сравнение лота не меняет экипировку.",13,GRAY,False,True))
+        box.addWidget(button("Сравнить лот из буфера",lambda:(d.accept(),self.check_listing())))
+        lot_shortcut=QCheckBox("Сравнивать лоты по Ctrl+Alt+Shift+F9")
+        lot_shortcut.setChecked(self.s.lot_shortcut)
+        def bind_lot(on):
+            if self.lot_hot:self.lot_hot.close()
+            self.lot_hot=Hotkey(self.check_listing,292,0x78,7) if on else None
+            self.s.lot_shortcut=on
+            self.trade_buttons(self.pick)
+            lot_shortcut.setText("Сравнивать лоты по Ctrl+Alt+Shift+F9"+("  ·  занято" if on and not self.lot_hot.bound else ""))
+            try:self.s.save()
+            except OSError as exc:QMessageBox.warning(d,"Настройки не сохранены",str(exc))
+        if self.lot_hot and not self.lot_hot.bound:lot_shortcut.setText(lot_shortcut.text()+"  ·  занято")
+        lot_shortcut.toggled.connect(bind_lot)
+        box.addWidget(lot_shortcut)
         active=self.quick_hot and self.quick_hot.bound
         def toggle_key():
             if active:
@@ -2235,6 +2286,7 @@ class Window(QWidget):
                     self.quick_hot=None
                     raise ValueError("Клавиша занята. Используйте кнопку проверки.")
             self.s.quick=bool(self.quick_hot)
+            self.trade_buttons(self.pick)
             self.s.save()
         box.addWidget(button(("Отключить" if active else "Включить")+" проверку по Ctrl+Alt+F9",lambda:self.execute(d,toggle_key)))
         box.addWidget(button("Указать вещь как надетую…",lambda:(d.accept(),self.copy_item()),"flat"))

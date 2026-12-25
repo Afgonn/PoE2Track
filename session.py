@@ -68,7 +68,8 @@ def unpack_item(slot, data):
 
 class QuickChange:
     """One reversible local edit. A rebuild, including switching heroes, invalidates the card."""
-    def __init__(self,session,item,options,slot,source):
+    def __init__(self,session,item,options,slot,source,listing=None):
+        self.listing=listing
         self.before=session.actual
         self.source=source
         self.rows=session.rows
@@ -113,6 +114,8 @@ class QuickChange:
         return self.rows is session.rows and self.weapon_set==session.weapon_set
 
     def apply(self,session):
+        if self.listing:
+            raise ValueError("Лот можно только сравнить. После покупки скопируйте вещь из игры.")
         if (not self.current(session) or self.slot not in self.options
                 or self.options[self.slot][0].entry.key!=self.slot
                 or (self.saved and self.slot!=self.saved_slot)):
@@ -159,6 +162,7 @@ class Session:
         self.trade_league=LEAGUES[0]
         self.trade_exact=False
         self.trade_flexible=True
+        self.lot_shortcut=True
         self.hud_options={}
         self.observed={}
         self.marks={}
@@ -194,6 +198,7 @@ class Session:
                     self.trade_league=cfg["trade_league"]
                 self.trade_exact=cfg.get("trade_exact") is True
                 self.trade_flexible=cfg.get("trade_flexible") is not False
+                self.lot_shortcut=cfg.get("lot_shortcut") is not False
                 self.quick=bool(cfg.get("quick",False))
                 for key,low,high in (("find_opacity",35,100),("find_seconds",2,20),
                                      ("find_x",0,100),("find_y",0,100),("find_screen",-1,99),("weapon_set",1,3)):
@@ -256,7 +261,7 @@ class Session:
         cfg=dict(books=self.books,build="" if self.empty else str(self.goal.path),stage=self.stage,library=self.library,catalog_auto=self.catalog_auto,release_auto=self.release_auto,animations=self.animations,quick=self.quick,demo_selected=self.demo,
                  find_opacity=self.find_opacity,find_seconds=self.find_seconds,find_x=self.find_x,find_y=self.find_y,
                  find_screen=self.find_screen,weapon_set=self.weapon_set,gear_list=self.gear_list,equipment=self._equipment,
-                 trade_league=self.trade_league,trade_exact=self.trade_exact,trade_flexible=self.trade_flexible,
+                 trade_league=self.trade_league,trade_exact=self.trade_exact,trade_flexible=self.trade_flexible,lot_shortcut=self.lot_shortcut,
                  name=self.name,log=str(self.log.path) if self.log else "",marks=self.marks,main_choices=self.main_choices,hud=self.hud_options,
                  hero=str(self.hero.path) if self.hero else "")
         self.config.parent.mkdir(parents=True,exist_ok=True)

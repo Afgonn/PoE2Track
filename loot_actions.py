@@ -233,6 +233,9 @@ class LootActions(QWidget):
         self.save.primary=not change.saved
         self.save.setText(caption+hint)
         self.save.setAccessibleName(caption+" в трекере, "+SLOTS[change.slot][0]+hint)
+        if change.listing:
+            self.save.setText("Сравнить следующий лот")
+            self.save.setAccessibleName("Сравнить следующий лот из буфера")
         self.setFixedHeight(PAD+GAP+HEIGHT+(HEIGHT+GAP)*(int(pick)+int(show_sets)))
         self.layout().activate()
 
