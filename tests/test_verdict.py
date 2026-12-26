@@ -12,6 +12,19 @@ ITEMS = (Path(__file__).parent / "fixtures/items_ru.txt").read_text("utf8").stri
 
 
 class VerdictTest(unittest.TestCase):
+    def test_uncertain_direction_and_missing_values(self):
+        old=replace(self.old,mods=("+20 to maximum Life",))
+        new=replace(self.new,mods=("+40 to maximum Life","15% reduced Duration"))
+        result=self.compare(old,new)
+        self.assertEqual(result.tone,"caution")
+        self.assertTrue(any(line.startswith("·") for line in result.changes))
+        conditional=replace(new,mods=("+40 to maximum Life","15% reduced maximum Life while moving"))
+        self.assertEqual(self.compare(old,conditional).tone,"caution")
+        for before,after in ((replace(old,partial=True),new),(new,replace(old,partial=True))):
+            decision=self.compare(before,after)
+            self.assertEqual(decision.tone,"caution")
+            self.assertFalse(any("нет" in line for line in decision.changes))
+
     def setUp(self):
         self.plan = Entry(GEAR, "Belt1", mods=("+40 to maximum Life",))
         self.old = pob_item("Belt1", ITEMS[2])

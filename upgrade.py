@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 
 from equipment import INCLUDES, observations, weapon_class
-from build_profile import stat, target_stat, effect_kind
+from build_profile import BENEFICIAL_REDUCTIONS, stat, target_stat, effect_kind
 from modifiers import TERMS, normalized_mod, item_info
 from model import EARLY
 
@@ -117,6 +117,28 @@ def _description(key, before, after):
     return f"{show(before)} → {show(after)}  {name}"
 
 
+_COST_INCREASES={key.replace("reduced","increased") for key in BENEFICIAL_REDUCTIONS}
+
+
+def _polarity(key):
+    """Utility of a larger roll. Generic duration depends on the underlying effect."""
+    if key in ("#% reduced duration","#% increased duration"):
+        return 0
+    if key in _COST_INCREASES or ("reduced " in key and key not in BENEFICIAL_REDUCTIONS):
+        return -1
+    return 1 if key in TERMS or key in ITEM_HEADERS.values() else 0
+
+
+def _directions(key,a,b):
+    if a is None:
+        a=(0,)*len(b)
+    if b is None:
+        b=(0,)*len(a)
+    if len(a)!=len(b) or not (sign:=_polarity(key)):
+        return {0}
+    return {sign * (1 if y>x else -1) for x,y in zip(a,b) if x!=y}
+
+
 def _compare(before, after, weights, partial):
     ranked = []
     for key in sorted(before.keys() | after.keys()):
@@ -124,26 +146,37 @@ def _compare(before, after, weights, partial):
         if a==b or (partial and (not a or not b)):
             continue
         special = key in _DEFENCE or "resistance" in key
-        lower = bool(a and (not b or any(x>y for x,y in zip(a,b))))
+        # Only a complete description can establish that a modifier is absent.
+        directions=_directions(key,a,b)
+        lower = -1 in directions
         risk = ""
-        if lower:
+        if 0 in directions:
+            risk = "Проверьте, как изменение свойства влияет на ваш билд."
+        elif lower:
             if "resistance" in key:
                 risk = "Проверьте сопротивления всего комплекта."
             elif key in ("# to strength","# to dexterity","# to intelligence","# to spirit"):
                 risk = "Проверьте требования камней и экипировки."
             elif key=="#% increased movement speed":
                 risk = "Снизится бонус к скорости передвижения."
-            elif "maximum life" in key:
+            elif key=="minions have #% increased maximum life":
+                risk = "Снизится бонус к максимуму здоровья приспешников."
+            elif key=="#% reduced maximum life":
+                risk = "Усилится штраф к максимуму здоровья."
+            elif key=="#% reduced amount recovered":
+                risk = "Усилится штраф к объёму восстановления."
+            elif key in ("# to maximum life","#% increased maximum life"):
                 risk = "Снизится бонус к максимуму здоровья."
             elif key=="# to maximum energy shield":
                 risk = "Снизится бонус к энергетическому щиту."
+            elif b and any(x*_polarity(key)<0 for x in b):
+                risk = "Усилится штраф. Проверьте его влияние перед заменой."
             elif weights.get(key,0)>=4:
                 risk = "Одно из главных свойств станет слабее."
             elif key in ITEM_HEADERS.values():
                 risk = "Снизится один из базовых параметров вещи."
         priority = (bool(risk),weights.get(key,0),special,lower)
-        increase=bool(b and (not a or any(y>x for x,y in zip(a,b))))
-        symbol="↕" if lower and increase else "↓" if lower else "↑"
+        symbol="↕" if len(directions)>1 else "↓" if lower else "↑" if 1 in directions else "·"
         ranked.append((priority, symbol+"  "+_description(key,a,b),risk))
     ranked.sort(key=lambda t:t[0], reverse=True)
     warning = ranked[0][2] if ranked else ""
@@ -152,8 +185,8 @@ def _compare(before, after, weights, partial):
 
 def _direction(before,after,weights):
     """Only compare shared, positively weighted rolls. A missing line need not imply zero."""
-    signs = {(y>x)-(y<x) for key,w in weights.items() if w and key in before and key in after
-             for x,y in zip(before[key],after[key]) if x!=y}
+    signs = {sign for key,w in weights.items() if w and key in before and key in after
+             for sign in _directions(key,before[key],after[key])}
     if signs=={1}:
         return "Сильнее по свойствам"
     if signs=={-1}:
