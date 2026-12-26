@@ -263,7 +263,7 @@ class LootActions(QWidget):
         if failed:caption="Повторить отмену" if change.saved else "Повторить запись"
         elif not change.saved and tone=="worse" and not (show_sets or pick):
             caption="Записать в трекер вручную"
-        hint=("    Ctrl+Alt+Shift+F11" if change.saved else "    Ctrl+Alt+F11") if shortcut else ""
+        hint="    "+shortcut if shortcut else ""
         reserve="  ·  пауза" if change.saved and not failed else ""
         if self.save.fontMetrics().horizontalAdvance(caption+reserve+hint)>(self.width()-2*PAD-GAP)*.75-2*GAP:hint=""
         self.shortcut=hint

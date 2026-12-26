@@ -66,6 +66,11 @@ def glyph(kind):
         p.drawRect(-9,-7,18,14)
         p.drawRect(-6,-4,8,8)
         for y in (-3,0):p.drawLine(4,y,6,y)
+    elif kind=="keyboard":
+        p.drawRect(-9,-6,18,12)
+        for y in (-3,0):
+            for x in (-6,-2,2,6):p.drawPoint(x,y)
+        p.drawLine(-4,3,4,3)
     elif kind=="settings":
         for r in (7,2):p.drawEllipse(QPointF(),r,r)
         for _ in range(8):
