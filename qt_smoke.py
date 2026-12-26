@@ -223,11 +223,12 @@ def check_comparison_sizes(w,directory,scenario):
                 assert card.page==card.details.pageCount()-1
             actions.more.click()
             assert not card.page
+            assert actions.more.width()>=actions.more.sizeHint().width()
     for score in (0,None):
         card.fill(replace(original,report=replace(original.report,score=score)),w.card_area())
         w.position_result(card)
         actions.show_page(card)
-        assert card.new==score
+        assert card.new==score and actions.more.width()>=actions.more.sizeHint().width()
         if scenario=="sword":capture_finding(w,directory/f"score-{score}.png")
     card.fill(original,w.card_area())
     actions.show_page(card)
@@ -288,13 +289,24 @@ def check_retry(w,directory,better,lot):
     assert s.copies==old
 
 
-def dialog_labels(app,open_dialog,path):
+def dialog_labels(app,open_dialog,path,focus_save=False):
     from PySide6.QtWidgets import QLabel,QAbstractButton
     labels=[]
     def capture():
         dialog=app.activeModalWidget()
         if not dialog:return
         try:
+            if focus_save:
+                from PySide6.QtWidgets import QScrollArea
+                from PySide6.QtTest import QTest
+                save=next(b for b in dialog.findChildren(QPushButton) if b.text()=="Сохранить")
+                for _ in range(24):
+                    if dialog.focusWidget() is save:break
+                    QTest.keyClick(dialog.focusWidget() or dialog,Qt.Key.Key_Tab)
+                app.processEvents()
+                if dialog.focusWidget() is not save or save.visibleRegion().boundingRect()!=save.rect():return
+                if any(sc.horizontalScrollBar().maximum() for sc in dialog.findChildren(QScrollArea)):return
+                if not dialog.screen().availableGeometry().contains(dialog.geometry()):return
             labels.extend(b.text() for b in dialog.findChildren(QLabel) if b.isVisible())
             labels.extend(b.text() for b in dialog.findChildren(QAbstractButton) if b.isVisible())
             if not dialog.grab().save(str(path)):labels.clear()
@@ -366,6 +378,78 @@ def check_shortcuts(w,app,directory,better,lot):
     w.find_label()
 
 
+def check_window_sizes(w,app,directory):
+    from PySide6.QtCore import QRect
+    from PySide6.QtTest import QTest
+    from unittest.mock import patch
+
+    def inside(window,controls):
+        for widget in controls:
+            rect=QRect(widget.mapTo(window,QPoint()),widget.size())
+            assert widget.isVisible() and window.rect().contains(rect), (widget,rect,window.size())
+
+    motion=w.s.animations
+    w.set_motion(False)
+    w.switch(GEAR)
+    w.search.setText("Boots1")
+    w.status.setCurrentText(NEED)
+    w.search.setFocus(Qt.FocusReason.TabFocusReason)
+    target=w.pick
+    assert target.entry.key=="Boots1"
+    for width,height in ((915,456),(960,516),(995,640),(1366,768),(1440,900)):
+        w.resize(width,height)
+        QTest.qWait(60)
+        assert (w.width(),w.height())==(width,height)
+        assert w.pick is w.board.pick is target and w.search.text()=="Boots1"
+        assert w.status.currentText()==NEED and w.focusWidget() is w.search
+        assert w.scroll.horizontalScrollBar().maximum()==0
+        assert not w.details.horizontalScrollBar().isVisible()
+        assert w.state.height()>=w.state.heightForWidth(w.state.width())
+        inside(w,[w.rail,w.dashboard,w.stack,w.inspector,w.clip,w.search,w.status,w.settings_btn,*w.footer_actions])
+        inside(w.inspector,[w.side_heading,w.pin_btn,w.subject,w.alt,w.state,w.details,
+                            w.manage_slot,w.grade_help,w.drop_btn,*w.modes.values()])
+        assert w.grab().save(str(directory/f"window-{width}.png"))
+    w.search.clear()
+    w.status.setCurrentIndex(0)
+    w.board.pick=next(r for r in w.rows if r.entry.key=="Flask2")
+    w.select(w.board.pick)
+    w.resize(915,456)
+    QTest.qWait(80)
+    rect=next(rect for rect,row in w.board.hit if row is w.pick)
+    viewport=w.scroll.viewport()
+    assert viewport.rect().contains(rect.toAlignedRect().translated(w.board.mapTo(viewport,QPoint())))
+    assert w.grab().save(str(directory/"lower-slot.png"))
+    long_name="Сапоги неукротимой поступи последнего защитника древнего города"
+    with patch.object(target.entry,"unique",long_name):
+        w.board.pick=target
+        w.select(target)
+        w.reveal_pick()
+        app.processEvents()
+        assert w.subject.text().endswith("…") and long_name in w.subject.toolTip()
+        assert "ИСТОЧНИКИ" in w.details.toPlainText()
+        inside(w.inspector,[w.state,w.manage_slot,*w.modes.values()])
+        assert w.grab().save(str(directory/"long-ru.png"))
+        w.resize(995,640)
+        QTest.qWait(60)
+        assert w.subject.text()==long_name and w.provenance.isVisible()
+        inside(w.inspector,[w.state,w.manage_slot,*w.modes.values()])
+    w.resize(915,456)
+    for kind in (SKILL,TREE):
+        w.switch(kind)
+        QTest.qWait(60)
+        inside(w,[w.stack,w.inspector,w.tally,w.search,w.status])
+        inside(w.inspector,[w.state,w.details,*w.modes.values()])
+        assert w.grab().save(str(directory/("compact-tree.png" if kind==TREE else "compact-skills.png")))
+    w.toggle_editor()
+    app.processEvents()
+    assert w.hud.area().contains(w.editor.geometry())
+    inside(w.editor,[w.editor.items,w.editor.detail,*w.editor.buttons.values()])
+    assert w.editor.grab().save(str(directory/"compact-editor.png"))
+    w.toggle_editor()
+    dialog_labels(app,w.overlay_options,directory/"settings-save.png",focus_save=True)
+    w.set_motion(motion)
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -379,6 +463,12 @@ def run(w,app):
     assert s.guide and not s.demo
     assert s.empty and not s.rows and w.landing.isVisible() and not w.dashboard.isVisible()
     assert w.grab().save(str(directory/"start.png"))
+    w.resize(915,456)
+    app.processEvents()
+    assert w.landing.rect().contains(w.file_btn.mapTo(w.landing,w.file_btn.rect().bottomRight()))
+    assert w.landing.rect().contains(w.site_btn.mapTo(w.landing,w.site_btn.rect().bottomRight()))
+    assert w.grab().save(str(directory/"compact-start.png"))
+    w.resize(1240,805)
     w.toggle_editor()
     assert not w.editor.isVisible()
     labels=dialog_labels(app,w.overlay_options,directory/"empty-settings.png")
@@ -848,6 +938,10 @@ def run(w,app):
     w.stage.setCurrentIndex(0)
     w.toggle()
     assert not w.hud_keys and not w.hud.isVisible()
+    check_window_sizes(w,app,directory)
+    report["window_sizes"]=True
+    report["qt_scale"]=w.devicePixelRatioF()
+    report["available"]=app.primaryScreen().availableGeometry().getRect()
     w.resize(995,640)
     app.processEvents()
     assert w.width()<=1000, w.width()

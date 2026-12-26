@@ -272,7 +272,7 @@ class Window(QWidget):
         self.setObjectName("app")
         self.setWindowTitle("PoE2Track "+releases.VERSION+"  ·  Сравнение билда")
         geo=QApplication.primaryScreen().availableGeometry()
-        self.setMinimumSize(min(995,geo.width()-45),min(640,geo.height()-60))
+        self.setMinimumSize(min(915,geo.width()-45),min(456,geo.height()-60))
         self.resize(min(1440,geo.width()-45),min(900,geo.height()-60))
         self.hud=Hud(self.art,self.s.hud_options)
         self.hud_keys=[]
@@ -366,17 +366,7 @@ class Window(QWidget):
         fade.start()
 
     def build_ui(self):
-        # A small logical desktop at high DPI still needs access to footer actions.
-        self.workspace=self
-        if self.minimumHeight()<640 or self.minimumWidth()<995:
-            frame=QScrollArea()
-            frame.setWidgetResizable(True)
-            self.workspace=QWidget()
-            self.workspace.setObjectName("app")
-            self.workspace.setMinimumSize(920,640)
-            frame.setWidget(self.workspace)
-            layout(self).addWidget(frame)
-        shell=layout(self.workspace,h=True,gap=0)
+        shell=layout(self,h=True,gap=0)
         self.rail=QFrame()
         self.rail.setObjectName("rail")
         rail=layout(self.rail,gap=0)
@@ -431,11 +421,11 @@ class Window(QWidget):
         rule()
         footer=layout(gap=0)
         rail.addLayout(footer)
-        footer.addWidget(button("Журнал игры",self.events,"flat"))
-        footer.addWidget(button("Как пользоваться",self.help,"flat"))
         self.release_btn=button("",self.release_dialog,"flat")
         self.release_btn.setToolTip("Обновления программы через GitHub Releases")
-        footer.addWidget(self.release_btn)
+        self.footer_actions=[button("Журнал игры",self.events,"flat"),
+                             button("Как пользоваться",self.help,"flat"),self.release_btn]
+        for action in self.footer_actions:footer.addWidget(action)
         self.release_label()
         rail.addSpacing(8)
         self.dashboard=QWidget()
@@ -448,11 +438,10 @@ class Window(QWidget):
         mast.setObjectName("mast")
         root.addWidget(mast)
         head=layout(mast,h=True,gap=14)
-        head.setContentsMargins(22,12,22,12)
+        self.head=head
         goal=layout(gap=5)
         head.addLayout(goal,1)
         self.title=text()
-        self.title.setStyleSheet("font:29px Constantia;color:#f4ead7")
         goal.addWidget(self.title)
         phases=layout(h=True,gap=8)
         goal.addLayout(phases)
@@ -573,13 +562,13 @@ class Window(QWidget):
         self.pin_btn.setToolTip("Зона закреплённой цели не перехватывает мышь. Нажмите повторно для снятия.")
         side.addWidget(self.pin_btn)
         desc=layout(h=True,gap=10)
+        self.description=desc
         right.addLayout(desc)
         self.picture=QLabel()
         desc.addWidget(self.picture)
         title=layout(gap=2)
         desc.addLayout(title,1)
         self.subject=text("",17,WHITE,True,True)
-        self.subject.setStyleSheet("font:23px Constantia;color:#ffda87;")
         self.alt=text("",13,GRAY,False,True)
         title.addWidget(self.subject)
         title.addWidget(self.alt)
@@ -621,9 +610,11 @@ class Window(QWidget):
         self.details.anchorClicked.connect(self.toggle_details)
         self.details.setOpenLinks(False)
         self.details.setOpenExternalLinks(False)
-        self.details.setMinimumWidth(0)
+        self.details.setMinimumSize(0,48)
+        self.details.horizontalScrollBar().rangeChanged.connect(self.details_overflow)
         right.insertWidget(5,self.details,1)
         self.tree_list=QListWidget()
+        self.tree_list.setMinimumHeight(48)
         self.tree_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree_list.setIconSize(QSize(26,26))
         self.tree_list.setStyleSheet("QListWidget::item:selected {background:#403323;border:1px solid #e4c28a;}")
@@ -661,8 +652,14 @@ class Window(QWidget):
                 self.s.gear_list=not ledger
                 QMessageBox.warning(self,"Не удалось сохранить вид",str(exc))
         self.filter()
+        self.reveal_pick()
+
+    def reveal_pick(self):
+        if self.kind==TREE or not self.pick:return
         rect=next((rect for rect,r in self.board.hit if r is self.pick),None)
-        if rect:self.scroll.ensureVisible(int(rect.center().x()),int(rect.center().y()))
+        if rect:
+            margin=min(self.scroll.viewport().height()//2,round(rect.height()/2)+3)
+            self.scroll.ensureVisible(round(rect.center().x()),round(rect.center().y()),0,margin)
 
     def welcome_ui(self):
         page=layout(self.landing)
@@ -778,28 +775,44 @@ class Window(QWidget):
     def resize_panels(self):
         narrow=self.width()<1170
         low=self.height()<800
+        compact=self.height()<640
+        changed=getattr(self,"compact",compact)!=compact
+        self.compact=compact
+        self.head.setContentsMargins(*((10,4,10,4) if compact else (22,12,22,12)))
+        self.title.setStyleSheet("font:"+("23" if compact else "29")+"px Constantia;color:#f4ead7")
+        self.map.setMinimumHeight(140 if compact else 260)
+        self.subject.setStyleSheet("font:"+("18" if compact else "23")+"px Constantia;color:#ffda87;")
+        for label in (self.subject,self.alt):
+            label.setWordWrap(not compact)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+        self.provenance.setVisible(not compact)
         width=max(176,min(264,round(self.width()*.184)))
         self.rail.setFixedWidth(width)
         self.clip.setStyleSheet("" if narrow else "font-size:15px;padding:8px 14px;")
         self.brand.setStyleSheet("font:bold "+("18" if width<222 else "23")+"px Georgia;color:#e4c28a")
-        self.brand.setFixedHeight(50 if low else 66)
-        self.portrait.setFixedHeight(min(133 if low else 215,round(width*.8)))
-        for b in self.tabs.values():b.setFixedHeight(44 if low else 61)
+        self.brand.setFixedHeight(36 if compact else 50 if low else 66)
+        self.portrait.setFixedHeight(78 if compact else min(133 if low else 215,round(width*.8)))
+        for b in self.tabs.values():b.setFixedHeight(36 if compact else 44 if low else 61)
         for b in (self.catalog_btn,self.toggle_btn,self.settings_btn,self.export_btn):
-            b.setFixedHeight(36 if low else 46)
+            b.setFixedHeight(28 if compact else 36 if low else 46)
             b.setStyleSheet("padding-left:6px;font-size:13px" if width<222 else "")
+        for b in self.footer_actions:
+            b.setStyleSheet("padding:2px 6px;font-size:13px" if compact else "")
         self.inspector.setFixedWidth(max(300,min(472,int(self.width()*.32))))
-        self.inspector.layout().setContentsMargins(*((12,10,12,10) if narrow or low else (22,18,22,14)))
-        self.inspector.layout().setSpacing(5 if low else 10)
+        self.inspector.layout().setContentsMargins(*((8,5,8,5) if compact else (12,10,12,10) if narrow or low else (22,18,22,14)))
+        self.inspector.layout().setSpacing(4 if compact else 5 if low else 10)
         margin=10 if narrow else 22
         self.west.setContentsMargins(margin,10 if low else 20,margin,10)
         self.west.setSpacing(6 if low else 12)
         self.search.setPlaceholderText("Поиск RU / EN" if narrow else "Поиск RU / EN   ·   Ctrl+F")
         self.stage.setFixedWidth(145 if narrow else 241)
+        if changed and self.pick:self.select(self.pick)
+        elif compact and self.pick:self.fit_inspector_names()
 
     def resizeEvent(self,event):
         self.resize_panels()
         QTimer.singleShot(0,self.update_header)
+        QTimer.singleShot(0,self.reveal_pick)
 
     def check_catalog(self,force=False):
         if self.catalog_busy:return
@@ -1127,6 +1140,18 @@ class Window(QWidget):
         if not QDesktopServices.openUrl(QUrl(link)):
             QMessageBox.warning(self,"PoE2 Trade","Не удалось открыть браузер. Проверьте браузер по умолчанию в Windows.")
 
+    def details_overflow(self,minimum,maximum):
+        # Qt can round percentage-based table columns up by one pixel inside the document margin.
+        policy=Qt.ScrollBarPolicy
+        self.details.setHorizontalScrollBarPolicy(policy.ScrollBarAlwaysOff if maximum-minimum<=1 else policy.ScrollBarAsNeeded)
+
+    def fit_inspector_names(self):
+        margins=self.inspector.layout().contentsMargins()
+        available=(self.inspector.contentsRect().width()-margins.left()-margins.right()
+                   -self.picture.width()-self.description.spacing()-2)
+        for label,value in zip((self.subject,self.alt),self.full_names):
+            label.setText(label.fontMetrics().elidedText(value,Qt.TextElideMode.ElideRight,available))
+
     def select(self,row):
         if not row or self.pick is not row:self.expanded=False
         self.pick=row
@@ -1148,6 +1173,8 @@ class Window(QWidget):
         self.manage_slot.setText("Изменить надетую вещь…" if saved else "Указать надетую вещь…")
         if not row:
             self.subject.setText("Нет выбранной позиции")
+            self.subject.setToolTip("")
+            self.alt.setToolTip("")
             self.alt.clear()
             self.state.clear()
             self.provenance.clear()
@@ -1158,10 +1185,9 @@ class Window(QWidget):
         if self.kind==TREE:
             with QSignalBlocker(self.tree_list):
                 self.tree_list.setCurrentRow(self.rows.index(row))
-        icon_into(self.picture,self.art.icon(e),60)
+        icon_into(self.picture,self.art.icon(e),44 if self.compact else 60)
         title,sub=names(e)
         self.subject.setText(title)
-        self.subject.setToolTip(e.key)
         self.alt.setText(sub or (e.context if e.kind==TREE else "Поддержка" if e.parent else e.kind))
         self.state.setStyleSheet(f"color:{COLORS[row.state]};font-weight:600;font-size:14px;")
         have=s.actual.get(e.identity)
@@ -1172,6 +1198,10 @@ class Window(QWidget):
             rarity=row.rating.rarity if row.rating else ""
             equipped="  ·  ".join(dict.fromkeys(filter(None,[rarity,actual,have.item]))) if have else ""
             self.alt.setText("Надето   "+(equipped or "нет данных"))
+        self.full_names=(self.subject.text(),self.alt.text())
+        self.subject.setToolTip(self.subject.text()+"\n"+e.key)
+        self.alt.setToolTip(self.alt.text())
+        if self.compact:self.fit_inspector_names()
         match={NEED:"Не хватает",OK:"Совпадает",FIT:"Подходит",ABSENT:"Нет у персонажа",EARLY:f"Рано  ·  с уровня {e.start}",EXTRA:"Вне выбранного этапа",UNKNOWN:"Укажите надетую вещь" if e.kind==GEAR else "Проверьте источник персонажа",
                PLAN:"По плану"+(f" с уровня {e.start}" if e.start else ""),NEW:"Добавлено на этом этапе",REVISED:"Изменились требования"}[row.state]
         if e.kind==GEAR:
@@ -1278,6 +1308,7 @@ class Window(QWidget):
                 part("ПОДСКАЗКА",e.note)
         if e.kind==TREE:
             parts.append("<br>"+line_html(e.key,GRAY))
+        if self.compact:part("ИСТОЧНИКИ",self.provenance.text(),GRAY)
         self.details.setHtml("".join(parts))
         self.details.verticalScrollBar().setValue(0)
 

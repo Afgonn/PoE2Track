@@ -214,6 +214,7 @@ class LootActions(QWidget):
         self.next_page.setVisible(bool(page))
         self.previous.setEnabled(page>1)
         self.next_page.setEnabled(page<pages)
+        self.layout().activate()
 
     def undo_time(self,seconds):
         state=f"{seconds} с" if seconds is not None else "пауза"
