@@ -288,6 +288,84 @@ def check_retry(w,directory,better,lot):
     assert s.copies==old
 
 
+def dialog_labels(app,open_dialog,path):
+    from PySide6.QtWidgets import QLabel,QAbstractButton
+    labels=[]
+    def capture():
+        dialog=app.activeModalWidget()
+        if not dialog:return
+        try:
+            labels.extend(b.text() for b in dialog.findChildren(QLabel) if b.isVisible())
+            labels.extend(b.text() for b in dialog.findChildren(QAbstractButton) if b.isVisible())
+            if not dialog.grab().save(str(path)):labels.clear()
+        finally:dialog.reject()
+    QTimer.singleShot(100,capture)
+    open_dialog()
+    assert labels
+    return "\n".join(labels)
+
+
+def check_shortcuts(w,app,directory,better,lot):
+    import sys
+    from unittest.mock import patch
+    module=sys.modules[type(w).__module__]
+    class Registration:
+        def __init__(self,call,number=287,key=0x77,modifiers=3):
+            self.call=call
+            self.bound=number not in busy
+            self.key=key,modifiers
+        def close(self):self.bound=False
+
+    original=w.s.copies.copy()
+    with patch.object(module,"Hotkey",Registration):
+        for blocked in ((),(305,),(306,),(307,),(287,),(289,),(305,306,307,287,289)):
+            busy=set(blocked)
+            with patch.object(w,"hot",Registration(None)),patch.object(w,"edit_hot",Registration(None,289)):
+                w.overlay_hint()
+                captions=dialog_labels(app,w.overlay_options,directory/("overlay-"+("-".join(map(str,blocked)) or "free")+".png"))
+                assert not w.hud.isVisible()
+                for key,number,name in ((5,305,"вид"),(6,306,"раздел"),(7,307,"далее"),(8,287,"скрыть"),(10,289,"")):
+                    command=f"F{key} {name}" if name else "Ctrl+Alt+F10"
+                    assert (command in captions)==(number not in busy)
+                assert ("Ctrl+Alt+F8" in w.toggle_btn.toolTip())==(287 not in busy)
+                assert ("Ctrl+Alt+F10" in w.toggle_btn.toolTip())==(289 not in busy)
+                assert "Отметить прогресс" in captions
+        w.overlay_hint()
+        for state,blocked in (("off",()),("quick",(288,)),("trade",(292,)),("both",(288,292)),("free",())):
+            busy=set(blocked)
+            with patch.object(w,"quick_hot",None if state=="off" else Registration(None,288)), \
+                 patch.object(w,"lot_hot",None if state=="off" else Registration(None,292)), \
+                 patch.object(w.s,"lot_shortcut",state!="off"):
+                w.find_label()
+                labels=dialog_labels(app,w.check_dialog,directory/f"keys-{state}.png")
+                for number,key in ((288,"Ctrl+Alt+F9"),(292,"Ctrl+Alt+Shift+F9")):
+                    status="выключено" if state=="off" else "занято" if number in busy else "доступно"
+                    assert key+"   ·   "+status in labels
+                assert ("Ctrl+Alt+F9" in w.clip.text())==(state!="off" and 288 not in busy)
+                w.show_result(better)
+                assert bool(w.equip_hot)==(state!="off" and 288 not in busy)
+                w.dismiss_result()
+        with patch.object(w,"quick_hot",Registration(None,288)):
+            for blocked in ((),(290,),(291,),(290,291)):
+                busy=set(blocked)
+                w.show_result(better)
+                save=w.equip_hot
+                assert save.key==(0x7a,3) and ("Ctrl+Alt+F11" in w.actions.save.text())==(290 not in busy)
+                if save.bound:save.call()
+                else:w.actions.save.click()
+                undo=w.equip_hot
+                assert undo.key==(0x7a,7) and ("Ctrl+Alt+Shift+F11" in w.actions.save.text())==(291 not in busy)
+                save.call()
+                assert w.pending_gear.saved
+                if undo.bound:undo.call()
+                else:w.actions.save.click()
+                assert w.s.copies==original and not w.pending_gear.saved
+                w.show_result(lot,trade=True)
+                assert w.pending_gear.listing and not w.equip_hot and "F11" not in w.actions.save.text()
+                w.dismiss_result()
+    w.find_label()
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -303,6 +381,8 @@ def run(w,app):
     assert w.grab().save(str(directory/"start.png"))
     w.toggle_editor()
     assert not w.editor.isVisible()
+    labels=dialog_labels(app,w.overlay_options,directory/"empty-settings.png")
+    assert "Откройте билд для предпросмотра" in labels and "Ctrl+Alt" not in labels
     from PySide6.QtWidgets import QFileDialog
     original=QFileDialog.getOpenFileName
     try:
@@ -559,6 +639,8 @@ def run(w,app):
     assert s.copies["Boots1"]==old
     report["quick_equip"]=True
     check_retry(w,directory,better,lot)
+    check_shortcuts(w,app,directory,better,lot)
+    report["shortcut_states"]=True
     report["retry"]=True
     s.current.level=12  # Reapply the synthetic level after rebuilding the snapshot.
     w.show_result(better.replace("+6% to Lightning Resistance","+30 to maximum Life"))

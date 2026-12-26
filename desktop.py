@@ -423,9 +423,6 @@ class Window(QWidget):
         self.export_btn=link("Подсказки в игре",self.export_stage,"book")
         self.toggle_btn=link("Оверлей",self.toggle,"overlay")
         self.toggle_btn.setCheckable(True)
-        self.toggle_btn.setToolTip("Показать или скрыть   ·   Ctrl+Alt+F8\nОтметить прогресс   ·   Ctrl+Alt+F10")
-        if not self.hot.bound:
-            self.toggle_btn.setToolTip("Глобальная клавиша занята. Используйте кнопку.")
         self.catalog_btn=link("Базы данных",self.catalog_dialog,"data")
         self.catalog_btn.setToolTip("Дерево пассивок и свойства экипировки")
         self.settings_btn=link("Настройки",self.overlay_options,"settings")
@@ -718,6 +715,7 @@ class Window(QWidget):
         self.landing.setVisible(s.empty)
         self.saved_builds.setVisible(bool(s.books))
         self.toggle_btn.setEnabled(not s.empty)
+        self.overlay_hint()
         self.start_error.setText(s.initial_error or s.problem)
         self.start_error.setVisible(bool(self.start_error.text()))
         self.export_btn.setVisible(bool(s.build.planner_bytes))
@@ -1533,6 +1531,11 @@ class Window(QWidget):
         update()
         d.exec()
 
+    def overlay_hint(self):
+        toggle="Показать или скрыть"+("   ·   Ctrl+Alt+F8" if self.hot.bound else " кнопкой (F8 занята)")
+        edit="Отметки через «Настройки»"+(" или Ctrl+Alt+F10" if self.edit_hot.bound else " (F10 занята)")
+        self.toggle_btn.setToolTip(toggle+"\n"+edit if not self.s.empty else "Сначала откройте билд")
+
     def overlay_options(self):
         if self.editor.isVisible():self.toggle_editor()
         d,box=self.dialog("Оверлей")
@@ -1540,7 +1543,9 @@ class Window(QWidget):
         shown=h.isVisible()
         if not shown:self.toggle()
         original=(h.options.copy(),h.pin,h.index,h.page)
-        box.addWidget(text("Предпросмотр уже на экране. Панель пропускает клики. Положение и размер меняются сразу.",13,GRAY,False,True))
+        preview=("Предпросмотр уже на экране. Панель пропускает клики. Положение и размер меняются сразу."
+                 if h.isVisible() else "Откройте билд для предпросмотра и отметок. Настройки можно сохранить заранее.")
+        box.addWidget(text(preview,13,GRAY,False,True))
         def line(title):
             l=layout(h=True,gap=10)
             box.addLayout(l)
@@ -1564,7 +1569,10 @@ class Window(QWidget):
             c.currentIndexChanged.connect(lambda i,k=key:option(k,i))
             l=line(title)
             l.addWidget(c,1)
-            if key=="section":l.addWidget(button("Далее",lambda:(h.advance(),self.pin_label())))
+            if key=="section":
+                advance=button("Далее",lambda:(h.advance(),self.pin_label()))
+                advance.setEnabled(not self.s.empty)
+                l.addWidget(advance)
             controls[key]=c
         for key,title in [("scale","Размер"),("opacity","Непрозрачность"),("x","По горизонтали"),("y","По вертикали")]:
             l=line(title)
@@ -1580,12 +1588,15 @@ class Window(QWidget):
         motion=QCheckBox("Анимации окон, переходов, дерева и оверлея")
         motion.setChecked(self.s.animations)
         box.addWidget(motion)
-        box.addWidget(text("Ctrl+Alt   /   F5 вид     F6 раздел     F7 далее     F8 скрыть",14,MINT,True,True))
-        edit=button("Отметить прогресс   ·   Ctrl+Alt+F10",lambda:(d.accept(),QTimer.singleShot(0,self.toggle_editor)))
+        keys={5:"вид",6:"раздел",7:"далее",8:"скрыть"}
+        active="     ".join(f"F{i} {label}" for i,label in keys.items() if i in h.available)
+        if active and not self.s.empty:box.addWidget(text("Ctrl+Alt   /   "+active,14,MINT,True,True))
+        suffix="   ·   Ctrl+Alt+F10" if self.edit_hot.bound and not self.s.empty else ""
+        edit=button("Отметить прогресс"+suffix,lambda:(d.accept(),QTimer.singleShot(0,self.toggle_editor)))
         edit.setEnabled(not self.s.empty)
         box.addWidget(edit)
         busy=[f"F{i}" for i in (5,6,7,8,10) if not self.s.empty and i not in h.available]
-        if busy:box.addWidget(text("Сочетания заняты • "+", ".join(busy),13,GOLD))
+        if busy:box.addWidget(text("Заняты сочетания Ctrl+Alt с "+", ".join(busy),13,GOLD,False,True))
         box.addWidget(text("«В оверлей» закрепляет выбранную цель. Следующая цель или смена раздела снимет закрепление. Прогресс считает подтверждённые совпадения.",13,GRAY,False,True))
         actions=layout(h=True)
         box.addLayout(actions)
@@ -2127,6 +2138,15 @@ class Window(QWidget):
             self.draw_change(undone=not change.saved)
         self.popup(self.find_card,True)
 
+    def configure_actions(self,tone):
+        bound=bool(self.equip_hot and self.equip_hot.bound)
+        self.actions.configure(self.pending_gear,bound,tone,self.operation_error)
+        tip=""
+        if self.equip_hot:
+            key="Ctrl+Alt+Shift+F11" if self.pending_gear.saved else "Ctrl+Alt+F11"
+            tip=key+("   ·   доступно" if bound else "   ·   занято")
+        self.actions.save.setToolTip(tip)
+
     def draw_change(self,error="",undone=False):
         change=self.pending_gear
         s=self.s
@@ -2157,7 +2177,7 @@ class Window(QWidget):
                             "neutral")
         self.actions.setFixedWidth(min(WIDTH,self.find_area().width()-24))
         self.operation_error=bool(error)
-        self.actions.configure(change,bool(self.equip_hot and self.equip_hot.bound),decision.tone,self.operation_error)
+        self.configure_actions(decision.tone)
         self.result_title.setText(decision.title)
         self.find_card.fill(Comparison(row,change.item,report,s.stage_label(s.stage),source,
                                       row.entry.source or s.build.source,before,decision,change.saved,change.listing),self.card_area())
@@ -2313,8 +2333,10 @@ class Window(QWidget):
     def check_dialog(self):
         d,box=self.dialog("Проверить находку")
         d.setObjectName("findDialog")
-        box.addWidget(text("Наведите на находку в игре, нажмите Ctrl+C, затем кнопку проверки или Ctrl+Alt+F9. Повторное нажатие сразу заменяет результат.",14,WHITE,False,True))
-        box.addWidget(text("Для оружия выберите набор и руку на карточке. Ctrl+Alt+F11 записывает находку в выбранный слот трекера. В игре вы меняете вещи сами.",13,GRAY,False,True))
+        quick=bool(self.quick_hot and self.quick_hot.bound)
+        key=" или Ctrl+Alt+F9" if quick else ""
+        box.addWidget(text("Скопируйте вещь в игре через Ctrl+C. Нажмите кнопку проверки"+key+". Повторная проверка сразу заменяет результат.",14,WHITE,False,True))
+        box.addWidget(text("Выберите набор и руку на карточке. Запись меняет только трекер. Доступное сочетание указано на кнопке записи или отмены.",13,GRAY,False,True))
         heading=layout(h=True)
         box.addLayout(heading)
         heading.addWidget(text("Окно результата",15,GOLD,True),1)
@@ -2388,22 +2410,24 @@ class Window(QWidget):
         box.addWidget(text("На Trade выделите один лот от названия до цены и нажмите Ctrl+C. Сравнение лота не меняет экипировку.",13,GRAY,False,True))
         box.addWidget(button("Сравнить лот из буфера",lambda:(d.accept(),self.check_listing())))
         box.addWidget(button("Подключить расширение Trade…",self.extension_help,"flat"))
-        lot_shortcut=QCheckBox("Сравнивать лоты по Ctrl+Alt+Shift+F9")
+        def key_state(key):
+            return "выключено" if key is None else "доступно" if key.bound else "занято"
+        def lot_label():
+            return "Лоты   ·   Ctrl+Alt+Shift+F9   ·   "+key_state(self.lot_hot)
+        lot_shortcut=QCheckBox(lot_label())
         lot_shortcut.setChecked(self.s.lot_shortcut)
         def bind_lot(on):
             if self.lot_hot:self.lot_hot.close()
             self.lot_hot=Hotkey(self.check_listing,292,0x78,7) if on else None
             self.s.lot_shortcut=on
             self.trade_buttons(self.pick)
-            lot_shortcut.setText("Сравнивать лоты по Ctrl+Alt+Shift+F9"+("  ·  занято" if on and not self.lot_hot.bound else ""))
+            lot_shortcut.setText(lot_label())
             try:self.s.save()
             except OSError as exc:QMessageBox.warning(d,"Настройки не сохранены",str(exc))
-        if self.lot_hot and not self.lot_hot.bound:lot_shortcut.setText(lot_shortcut.text()+"  ·  занято")
         lot_shortcut.toggled.connect(bind_lot)
         box.addWidget(lot_shortcut)
-        active=self.quick_hot and self.quick_hot.bound
         def toggle_key():
-            if active:
+            if self.quick_hot:
                 self.quick_hot.close()
                 self.quick_hot=None
             else:
@@ -2412,9 +2436,15 @@ class Window(QWidget):
                     self.quick_hot=None
                     raise ValueError("Клавиша занята. Используйте кнопку проверки.")
             self.s.quick=bool(self.quick_hot)
+            self.find_label()
+            if self.pending_gear:
+                self.bind_equip_hot()
+                self.configure_actions(self.find_card.content.decision.tone)
+                self.update_undo_time()
             self.trade_buttons(self.pick)
             self.s.save()
-        box.addWidget(button(("Отключить" if active else "Включить")+" проверку по Ctrl+Alt+F9",lambda:self.execute(d,toggle_key)))
+        command="Отключить" if self.quick_hot else "Включить"
+        box.addWidget(button(command+" проверку   ·   Ctrl+Alt+F9   ·   "+key_state(self.quick_hot),lambda:self.execute(d,toggle_key)))
         box.addWidget(button("Указать вещь как надетую…",lambda:(d.accept(),self.copy_item()),"flat"))
         d.exec()
 
@@ -2473,10 +2503,10 @@ class Window(QWidget):
         for heading,body in [
             ("1    Выберите билд и акт","Смотрите навыки и их поддержки, вещи и дерево. «Что нового» показывает добавления и изменения по сравнению с предыдущим этапом. Для встроенной помощи нажмите «Подсказки в игре»."),
             ("2    Подключите уровень по желанию","Нажмите на портрет слева и введите имя героя. Журнал игры сообщает о повышении уровня, но не показывает надетые вещи, камни, взятые узлы и процент опыта."),
-            ("3    Найдите и сравните вещь","Двойной щелчок по цели открывает PoE2 Trade. В «Фильтрах» выберите лигу и свойства. Скопируйте находку через Ctrl+C и нажмите «Проверить находку» или Ctrl+Alt+F9. Когда наденете её в игре, нажмите «Сохранить как надетую»."),
+            ("3    Найдите и сравните вещь","Двойной щелчок по цели открывает PoE2 Trade. В «Фильтрах» выберите лигу и свойства. Скопируйте находку через Ctrl+C и нажмите «Проверить находку» или доступное сочетание на кнопке. Когда наденете её в игре, нажмите «Сохранить как надетую»."),
             ("4    Отмечайте прогресс","ПКМ по камню, вещи или узлу → «Есть» или «Нужно». Камни сохраняют статус в следующих актах при том же ранге и навыке. «Авто» снимает отметку с текущего этапа и дальше. Отметки вещей действуют на одном этапе."),
             ("5    Отметьте пассивки","Нажмите «Отмечать» и проведите по ветке с зажатой левой кнопкой. Начните с уже взятого узла, чтобы снять отметки. Стрелка отменяет одно действие. «Готово» возвращает просмотр. Узел сохранит отметку в следующих актах, пока остаётся в плане в том же наборе оружия."),
-            ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Ctrl+Alt и F8 показывают панель, F5 меняет вид, F6 переключает раздел, F7 листает цели. Ctrl+Alt+F10 открывает панель отметок и возвращает прежний вид. Настройки открываются слева под разделами."),
+            ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Кнопка «Оверлей» показывает и скрывает панель. В «Настройках» слева можно открыть «Отметить прогресс» и посмотреть доступные сочетания."),
             ("Изображения","Дерево и игровые изображения © Grinding Gear Games. Использованы открытый экспорт GGG и каталог ferris-filter. Неизвестные иконки отмечены вопросом. Приложение не связано с Grinding Gear Games.")]:
             box.addWidget(text(heading,14,MINT,True))
             box.addWidget(text(body,13,WHITE,False,True))
