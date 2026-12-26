@@ -104,6 +104,35 @@ def capture_finding(w,path):
     assert image.save(str(path))
 
 
+def check_mini(w,directory):
+    from companion import passive_effects
+    from visuals import font
+    from PySide6.QtGui import QFontMetrics
+    hud=w.hud
+    original=hud.options.copy()
+    rows=[r for r in w.s.rows if r.entry.kind==TREE and not r.outside]
+    hud.refresh(w.s)
+    hud.focus(next(r for r in rows if "урона снарядов" in passive_effects(r.entry)[0]))
+    target=hud.row.entry.identity
+    hud.reveal.reset()
+    for scale in (75,100,150):
+        for compact in (0,1):
+            hud.options.update(scale=scale,compact=compact)
+            hud.position()
+            assert hud.row.entry.identity==target and hud.pin==hud.row.requirement
+            assert hud.mini_effect()==passive_effects(hud.row.entry)[0]
+            assert hud.grab().save(str(directory/f"node-{scale}-{compact}.png"))
+    for stat in ("12% увеличение брони и уклонения","20% увеличение порога оглушения"):
+        hud.first_effect=stat
+        assert hud.mini_effect()==stat
+    hud.first_effect="20% увеличение порога оглушения при наличии дополнительных зарядов выносливости"
+    short=hud.mini_effect()
+    assert "…" in short and short.startswith("20%") and short.endswith("выносливости")
+    assert QFontMetrics(font(13)).horizontalAdvance(short)<=289
+    hud.options=original
+    hud.focus(None)
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -165,6 +194,8 @@ def run(w,app):
         w.modes[status].click()
     w.stage.setCurrentIndex(2)
     app.processEvents()
+    check_mini(w,directory)
+    report["mini_effect"]=True
     assert s.inherited==2
     assert {r.entry.key:r.state for r in w.rows if r.automatic}=={"SkillGemBloodiedBlade":OK,"SupportGemMartialTempo":NEED}
     w.status.setCurrentText("Вручную")

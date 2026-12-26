@@ -49,6 +49,12 @@ class CompanionTest(unittest.TestCase):
         future.state=EARLY
         self.assertIs(candidates(s,2)[-1],future)
 
+    def test_effect_keeps_qualifier_before_layout(self):
+        from companion import passive_effects
+        for effect in ("10% увеличение урона снарядов","12% увеличение брони и уклонения",
+                       "20% увеличение порога оглушения"):
+            self.assertEqual(passive_effects(Entry(TREE,"example",note=effect)),[effect])
+
     def test_preferences(self):
         with TemporaryDirectory() as d:
             config=Path(d)/"config.json"
