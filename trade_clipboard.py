@@ -2,10 +2,11 @@
 from dataclasses import dataclass
 import re
 
-from equipment import WEAPON_NAMES, OFFHAND_TYPES, weapon_class
+from equipment import WEAPON_NAMES, weapon_class
+from item_slots import TRADE_TYPES, base_category, class_slot, item_slot
 from model import GEAR, Entry
 from sources import clipboard_item_text, pob_item
-from trade import _DATA, _NAMES, _UNIQUES, _WEAPON, _SLOT
+from trade import _NAMES, _UNIQUES, _WEAPON
 
 
 @dataclass(frozen=True)
@@ -19,17 +20,6 @@ class Listing:
 
 _CLASSES = {category: WEAPON_NAMES[n][1] for n, category in _WEAPON.items()}
 _CLASSES["weapon.dagger"] = "daggers"
-_SLOTS = {category: slot+"1" if slot not in ("Ring","Charm") else slot
-          for slot,category in _SLOT.items()}
-_SLOTS.update({"flask.life":"Flask1","flask.mana":"Flask2"})
-_TYPES = {
-    "body armour":"BodyArmour1","body armours":"BodyArmour1","нательный доспех":"BodyArmour1",
-    "доспехи":"BodyArmour1","boots":"Boots1","сапоги":"Boots1","helmet":"Helm1","шлем":"Helm1",
-    "gloves":"Gloves1","перчатки":"Gloves1","ring":"Ring","кольцо":"Ring","amulet":"Amulet1",
-    "амулет":"Amulet1","belt":"Belt1","пояс":"Belt1","charm":"Charm","оберег":"Charm",
-    "life flask":"Flask1","mana flask":"Flask2","флакон жизни":"Flask1","флакон маны":"Flask2",
-    "quiver":"Offhand","focus":"Offhand","buckler":"Offhand","shield":"Offhand",
-}
 _BASE_SUFFIXES = sorted(_NAMES.values(),key=len,reverse=True)
 _TOTAL = re.compile(r"^(?:[+-]?[\d.,]+%?\s+(?:total\b|суммарн\w*\b)|(?:pseudo|итого)\s*[:：]|(?:pDPS|eDPS|DPS)\s*:)",re.I)
 _CLASS = re.compile(r"^(?:item class|класс предмета|класс предметов):",re.I)
@@ -45,9 +35,6 @@ _FOOTER = re.compile(r"^(?:direct whisper|copy whisper|visit hideout|travel to h
                      r"продавец|отправить сообщение|перейти в убежище|написать продавцу)\b",re.I)
 _TIER = re.compile(r"^(?:[PSПС]\d{1,2}|T\d{1,2})\s+|\s+(?:[PSПС]\d{1,2}|T\d{1,2})$",re.I)
 _LABEL = re.compile(r"^(?:prefix|suffix|implicit|explicit|rune|префикс|суффикс|руна|собственное свойство)\s*[:：]?\s*$",re.I)
-_BASE_RU = {"сапоги":"Boots1","ботинки":"Boots1","перчатки":"Gloves1","рукавицы":"Gloves1",
-            "доспех":"BodyArmour1","шлем":"Helm1","кольцо":"Ring","амулет":"Amulet1","пояс":"Belt1",
-            "оберег":"Charm"}
 _HELP = "Скопируйте один лот целиком, от названия и базы до последнего свойства. Ссылка и сообщение продавцу не подходят."
 
 
@@ -57,20 +44,7 @@ def looks_like_listing(raw):
     lines=[line.strip().lstrip("\ufeff") for line in raw.splitlines() if line.strip()]
     if any(re.match(r"^(?:item class|rarity|класс предмета|редкость)\s*[:：].*(?:gem|камн|камень)",s,re.I) for s in lines):return False
     return any(_PRICE.match(s) for s in lines) or (len(lines)>2 and not any(
-        _RARITY.match(s) for s in lines) and any(_META.match(s) or s.casefold() in _TYPES for s in lines))
-
-
-def _category(item):
-    base=item.casefold()
-    name=_NAMES.get(base)
-    if not name:
-        # Magic items may have a prefix and/or suffix around the base name.
-        words=base.split()[:14]
-        found={_NAMES[part] for a in range(len(words)) for b in range(a+1,len(words)+1)
-               if (part:=" ".join(words[a:b])) in _NAMES}
-        if found:name=max(found,key=len)
-    categories=_DATA["items"].get(name,())
-    return categories[0] if len(categories)==1 else ""
+        _RARITY.match(s) for s in lines) and any(_META.match(s) or s.casefold() in TRADE_TYPES for s in lines))
 
 
 def _split_header(lines):
@@ -119,7 +93,7 @@ def listing(raw, classes, selected=None):
     start=idx+1 if idx is not None else int(bool(keep and _CLASS.match(keep[0])))
     for i in range(start+1,min(start+3,len(keep))):
         possible=keep[i].casefold()
-        if possible in _TYPES or any(possible in variants for variants in classes.values()):
+        if class_slot(possible,classes):
             header=header or possible
             keep.pop(i)
             break
@@ -145,17 +119,11 @@ def listing(raw, classes, selected=None):
             r"^(?:item level|уровень предмета|requires|requirements|требуется|требования|quality|качество|sockets|гнёзда)\b",m,re.I)
             for m in item.mods):
         raise ValueError("Нет свойств для сравнения. "+_HELP)
-    cat=_category(item.item)
-    item.item_class=header or _CLASSES.get(cat,"")
-    if cat in _CLASSES and not weapon_class(item):item.item_class=_CLASSES[cat]
-    key=next((k for k,variants in classes.items() if item.item_class.replace("-"," ") in variants),None)
-    if not key:key=_TYPES.get(header)
-    if not key:key=_SLOTS.get(cat)
-    if not key and (family:=weapon_class(item)):
-        key="Offhand" if family in OFFHAND_TYPES else "Weapon"
-    if not key and cat.startswith("weapon."):key="Weapon"
-    if not key and not header:
-        key=next((slot for word,slot in _BASE_RU.items() if word in item.item.casefold().split()),None)
+    item.item_class=header
+    key=item_slot(item,classes)
+    cat=base_category(item.item)
+    if cat in _CLASSES and (not header or not weapon_class(item)):
+        item.item_class=_CLASSES[cat]
     manual=False
     if not key and not header and selected and selected.entry.kind==GEAR and any(_META.match(m) for m in item.mods):
         key=next((k for k in classes if selected.entry.key.startswith(k)),None)

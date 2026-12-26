@@ -5,7 +5,8 @@ import string
 from catalog import label, in_set, SLOTS
 from model import GEAR, SKILL, EARLY, UNKNOWN, Entry, Row
 from sources import pob_item, clipboard_item_text
-from equipment import evaluate, WEAPON_ALIASES, OFFHAND_TYPES, weapon_class
+from equipment import evaluate
+from item_slots import CLASSES, item_slot
 from trade_clipboard import listing, looks_like_listing
 
 PLAN="В плане"
@@ -68,22 +69,6 @@ def save_stage(build,directory):
     raise ValueError("Выберите другую папку.")
 
 
-CLASSES={
-    "Boots1":("boots","сапоги","ботинки","обувь"),
-    "Helm1":("helmets","шлемы"),
-    "Gloves1":("gloves","перчатки"),
-    "BodyArmour1":("body armours","нательные доспехи","доспехи"),
-    "Ring":("rings","кольца"),
-    "Amulet1":("amulets","амулеты"),
-    "Belt1":("belts","пояса"),
-    "Charm":("charms","обереги"),
-    "Flask1":("life flasks","флаконы жизни"),
-    "Flask2":("mana flasks","флаконы маны"),
-    "Offhand":tuple(name for name,cls in WEAPON_ALIASES.items() if cls in OFFHAND_TYPES),
-    "Weapon":tuple(name for name,cls in WEAPON_ALIASES.items() if cls not in OFFHAND_TYPES)
-}
-
-
 def check_find(raw,rows,selected=None,*,details=False,weapon_set=None,options=None):
     """Return a short verdict without recording anything on the character."""
     if not raw or len(raw)>32000:
@@ -125,20 +110,20 @@ def check_find(raw,rows,selected=None,*,details=False,weapon_set=None,options=No
     if rarity in ("rare","unique","relic","редкий","уникальный") and (len(top)<2 or top[1].startswith("---")):
         raise ValueError("В скопированном предмете нет названия базы.")
     item=pob_item("",raw)
-    key=next((k for k,variants in CLASSES.items() if item_class.replace("-"," ") in variants),None)
-    if options is not None and not key and (family:=weapon_class(item)):
-        key="Offhand" if family in OFFHAND_TYPES else "Weapon"
-    return compare_gear(item,rows,selected,key,details=details,weapon_set=weapon_set,options=options)
+    return compare_gear(item,rows,selected,None,details=details,weapon_set=weapon_set,options=options)
 
 
 def compare_gear(item,rows,selected,key,*,details=True,weapon_set=None,options=None):
-    item_class=item.item_class
+    detected=item_slot(item)
+    if detected and key and detected!=key:
+        raise ValueError("Тип вещи не соответствует слоту. Проверьте выбранный предмет.")
+    key=detected or key
     choices={name.casefold() for name in (item.item,item.display_name) if name}
     targets=[r for r in rows if r.entry.kind==GEAR and (weapon_set is None or in_set(r.entry.key,weapon_set))]
     by_name=[r for r in targets if (r.entry.unique or r.entry.item or (r.entry.note.splitlines() or [""])[0]).casefold() in choices]
     candidates=[r for r in targets if r.entry.key.startswith(key) or
                 (key=="Weapon" and r.entry.key.startswith("Offhand") and (r.entry.item or r in by_name))] if key else by_name
-    if not candidates and not key and not item_class and selected and selected in targets:
+    if not candidates and not key and selected and selected in targets:
         candidates=[selected]
     # The interactive comparison can record a known slot even without a goal.
     # Preserve the default scorer and preferred slot for existing callers.
@@ -160,7 +145,7 @@ def compare_gear(item,rows,selected,key,*,details=True,weapon_set=None,options=N
         goal=Entry(GEAR,row.entry.key) if getattr(row,"outside",False) else row.entry
         return evaluate(goal,item,row.rating.guide if row.rating else None)
     grades={id(r):rate(r) for r in candidates+extras}
-    if options is not None and (key or by_name):
+    if options is not None and key:
         for r in candidates+extras:
             if r.entry.key in SLOTS:
                 options.setdefault(r.entry.key,(r,grades[id(r)]))
@@ -179,6 +164,8 @@ def compare_gear(item,rows,selected,key,*,details=True,weapon_set=None,options=N
         options[row.entry.key]=(row,report)
     hint="Вне плана" if getattr(row,"outside",False) else target.unique or target.item or "цель этапа"
     summary=[label(target.key).split(" / ")[0]+"   ·   "+hint]
+    if not detected:
+        summary.append("Проверьте слот вручную. Тип предмета не распознан.")
     if row.state==EARLY:
         summary.append(f"По плану с уровня {target.start}")
     if report.score is not None:

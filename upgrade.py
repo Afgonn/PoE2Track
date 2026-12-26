@@ -6,6 +6,7 @@ from equipment import INCLUDES, observations, weapon_class
 from build_profile import BENEFICIAL_REDUCTIONS, stat, target_stat, effect_kind
 from modifiers import TERMS, normalized_mod, item_info
 from model import EARLY
+from item_slots import item_slot, fits_slot
 
 
 @dataclass(frozen=True)
@@ -198,6 +199,15 @@ def advice(row, equipped, candidate, report, level=None):
     """Values in changes are always equipped → candidate. Never mutate the slot."""
     plan = row.entry
     old = row.rating
+    try:
+        prefix=item_slot(candidate)
+        previous=item_slot(equipped) if equipped else None
+    except ValueError as exc:
+        return Advice("Проверьте слот",str(exc),"caution")
+    if (prefix and not fits_slot(prefix,plan.key)) or (not prefix and not candidate.key):
+        return Advice("Проверьте слот","Тип вещи не подтверждён для этого слота. Сверьте его вручную.","caution")
+    if previous and not fits_slot(previous,plan.key):
+        return Advice("Проверьте слот","Сохранённая вещь не соответствует слоту. Уточните надетый предмет.","caution")
     if equipped is None:
         return Advice("Нет надетой вещи","Скопируйте надетую вещь через Ctrl+C и сохраните её в этом слоте.","neutral")
 
