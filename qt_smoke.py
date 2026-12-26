@@ -234,6 +234,60 @@ def check_comparison_sizes(w,directory,scenario):
     w.position_result(card)
 
 
+def check_retry(w,directory,better,lot):
+    from unittest.mock import patch
+    from PySide6.QtTest import QTest
+    s=w.s
+    a=w.actions
+    old=s.copies.copy()
+    w.show_result(better)
+    for saved in (False,True):
+        prior=s.copies.copy()
+        with patch.object(s,"save",side_effect=OSError("test")):
+            a.save.click()
+        assert s.copies==prior and w.pending_gear.saved==saved
+        assert w.operation_error and not w.timeout.isActive()
+        a.hover.emit(True)
+        a.hover.emit(False)
+        assert not w.timeout.isActive()
+        assert a.save.text().startswith("Повторить отмену" if saved else "Повторить запись")
+        capture_finding(w,directory/("undo-error.png" if saved else "save-error.png"))
+        QTest.qWait(10100)
+        assert a.isVisible() and s.copies==prior
+        a.save.click()
+        assert not w.operation_error and w.pending_gear.saved!=saved
+        if not saved:
+            a.hover.emit(True)
+            assert "пауза" in a.save.text() and not w.timeout.isActive()
+            capture_finding(w,directory/"undo-paused.png")
+            a.hover.emit(False)
+            assert w.timeout.interval()==s.find_seconds*1000 and w.timeout.isActive()
+            assert f"{s.find_seconds} с" in a.save.text()
+            capture_finding(w,directory/"undo-clock.png")
+    assert s.copies==old and w.result_title.text()=="Замена отменена"
+    capture_finding(w,directory/"undone.png")
+    for action in ("stage","set","hero","lot"):
+        w.show_result(better)
+        with patch.object(s,"save",side_effect=OSError("test")):a.save.click()
+        assert w.operation_error
+        if action=="stage":w.stage.setCurrentIndex(1)
+        elif action=="set":w.set_buttons[1].click()
+        elif action=="hero":
+            s.snapshot(DEMO)
+            w.refresh()
+        else:
+            w.show_result(lot,trade=True)
+            assert w.pending_gear.listing and not w.operation_error and not w.equip_hot
+            w.dismiss_result()
+        assert not w.pending_gear and not a.isVisible()
+        if action=="hero":
+            s.snapshot()
+            w.refresh()
+        if action=="set":w.set_buttons[0].click()
+        if action=="stage":w.stage.setCurrentIndex(0)
+    assert s.copies==old
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -495,6 +549,7 @@ def run(w,app):
     w.show_result(better)
     app.processEvents()
     assert "Стоит заменить" in w.result_body.text() and (w.find_card.old,w.find_card.new)==(93,100) and w.find_card.lines
+    assert w.actions.save.primary
     capture_finding(w,directory/"upgrade.png")
     old=s.copies["Boots1"]
     w.actions.save.click()
@@ -503,9 +558,12 @@ def run(w,app):
     w.actions.save.click()
     assert s.copies["Boots1"]==old
     report["quick_equip"]=True
+    check_retry(w,directory,better,lot)
+    report["retry"]=True
     s.current.level=12  # Reapply the synthetic level after rebuilding the snapshot.
     w.show_result(better.replace("+6% to Lightning Resistance","+30 to maximum Life"))
     assert "Оставьте надетую" in w.result_body.text()
+    assert not w.actions.save.primary and w.actions.save.isEnabled()
     check_comparison_sizes(w,directory,"loss")
     assert s.copies["Boots1"].item=="Other boots"
     w.dismiss_result()
@@ -516,6 +574,7 @@ def run(w,app):
     app.processEvents()
     assert w.find_card.content.row.entry.key=="Ring2"
     capture_finding(w,directory/"rings.png")
+    assert w.find_card.content.decision.tone=="neutral" and w.actions.save.isEnabled()
     check_comparison_sizes(w,directory,"ring")
     w.actions.save.click()
     assert "Ring2" in s.copies and "Ring1" not in s.copies
@@ -552,6 +611,7 @@ def run(w,app):
     app.processEvents()
     assert w.find_card.content.equipped.display_name=="Мучимый укус"
     capture_finding(w,directory/"weapons.png")
+    assert w.find_card.content.decision.tone=="caution" and not pick.save.primary
     check_comparison_sizes(w,directory,"sword")
     report["comparison_sizes"]=True
     pick.tabs["Offhand2"].click()

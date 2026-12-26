@@ -215,7 +215,11 @@ class LootActions(QWidget):
         self.previous.setEnabled(page>1)
         self.next_page.setEnabled(page<pages)
 
-    def configure(self,change,shortcut):
+    def undo_time(self,seconds):
+        state=f"{seconds} с" if seconds is not None else "пауза"
+        self.save.setText("Отменить замену  ·  "+state+self.shortcut)
+
+    def configure(self,change,shortcut,tone,failed):
         index=HAND_SETS.get(change.slot)
         show_sets=bool(index) and not change.saved
         self.set_picker.setVisible(show_sets)
@@ -255,9 +259,14 @@ class LootActions(QWidget):
         caption="Отменить замену" if change.saved else "Сохранить как надетую"
         if show_sets:caption="Записать  ·  "+SLOTS[change.slot][0]
         elif pick:caption="Записать в «"+SLOTS[change.slot][0]+"»"
+        if failed:caption="Повторить отмену" if change.saved else "Повторить запись"
+        elif not change.saved and tone=="worse" and not (show_sets or pick):
+            caption="Записать в трекер вручную"
         hint=("    Ctrl+Alt+Shift+F11" if change.saved else "    Ctrl+Alt+F11") if shortcut else ""
-        if self.save.fontMetrics().horizontalAdvance(caption+hint)>(self.width()-2*PAD-GAP)*.75-2*GAP:hint=""
-        self.save.primary=not change.saved
+        reserve="  ·  пауза" if change.saved and not failed else ""
+        if self.save.fontMetrics().horizontalAdvance(caption+reserve+hint)>(self.width()-2*PAD-GAP)*.75-2*GAP:hint=""
+        self.shortcut=hint
+        self.save.primary=bool(change.listing or failed or (not change.saved and tone in ("better","neutral")))
         self.save.setText(caption+hint)
         self.save.setAccessibleName(caption+" в трекере, "+SLOTS[change.slot][0]+hint)
         if change.listing:

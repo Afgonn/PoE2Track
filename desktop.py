@@ -295,6 +295,10 @@ class Window(QWidget):
         self.timeout=QTimer(self)
         self.timeout.setSingleShot(True)
         self.timeout.timeout.connect(self.dismiss_result)
+        self.operation_error=False
+        self.undo_clock=QTimer(self)
+        self.undo_clock.setInterval(200)
+        self.undo_clock.timeout.connect(self.update_undo_time)
         self.find_card=ComparisonCard()
         self.pending_gear=self.equip_hot=None
         self.actions=LootActions()
@@ -2047,6 +2051,8 @@ class Window(QWidget):
         d.exec()
 
     def clear_actions(self):
+        self.undo_clock.stop()
+        self.operation_error=False
         self.pending_gear=None
         self.actions.hide()
         if self.equip_hot:
@@ -2061,10 +2067,24 @@ class Window(QWidget):
         card.update()
         self.hover_actions(self.actions.underMouse())
 
+    def update_undo_time(self):
+        if self.pending_gear and self.pending_gear.saved and not self.operation_error:
+            remaining=self.timeout.remainingTime()
+            self.actions.undo_time(max(1,(remaining+999)//1000) if remaining>=0 else None)
+
+    def result_timer(self,inside=False):
+        self.timeout.stop()
+        self.undo_clock.stop()
+        change=self.pending_gear
+        if change and (change.listing or self.operation_error):return
+        if not (change and (inside or (self.find_card.page and not change.saved))):
+            self.timeout.start(1000*self.s.find_seconds)
+        if change and change.saved:
+            self.update_undo_time()
+            if self.timeout.isActive():self.undo_clock.start()
+
     def hover_actions(self,inside):
-        if not self.pending_gear or not self.find_active or self.pending_gear.listing:return
-        if inside or (self.find_card.page and not self.pending_gear.saved):self.timeout.stop()
-        else:self.timeout.start(1000*self.s.find_seconds)
+        if self.pending_gear and self.find_active:self.result_timer(inside)
 
     def choose_slot(self,slot):
         change=self.pending_gear
@@ -2136,7 +2156,8 @@ class Window(QWidget):
             decision=Advice("В слоте нет записи","Если вещь уже надета, сохраните её для следующих сравнений.",
                             "neutral")
         self.actions.setFixedWidth(min(WIDTH,self.find_area().width()-24))
-        self.actions.configure(change,bool(self.equip_hot and self.equip_hot.bound))
+        self.operation_error=bool(error)
+        self.actions.configure(change,bool(self.equip_hot and self.equip_hot.bound),decision.tone,self.operation_error)
         self.result_title.setText(decision.title)
         self.find_card.fill(Comparison(row,change.item,report,s.stage_label(s.stage),source,
                                       row.entry.source or s.build.source,before,decision,change.saved,change.listing),self.card_area())
@@ -2238,8 +2259,8 @@ class Window(QWidget):
         panel.show()
         panel.raise_()
         panel.repaint()
-        if not (self.pending_gear and (self.pending_gear.listing or self.actions.underMouse())):
-            self.timeout.start(1000*self.s.find_seconds if finding else 11000)
+        if finding:self.result_timer(self.actions.underMouse())
+        else:self.timeout.start(11000)
 
     def explain_build(self):
         d,box=self.dialog("Разбор билда")
@@ -2326,7 +2347,7 @@ class Window(QWidget):
                         panel.fill(panel.content,self.card_area())
                         if self.pending_gear:self.actions.show_page(panel)
                     self.position_result(panel)
-            self.timeout.start(1000*self.s.find_seconds)
+            self.result_timer(self.actions.underMouse())
         heading.addWidget(button("Показать пример",preview,"flat"))
         monitors=combo(["Монитор оверлея",*(f"{i+1}  ·  {scr.name()}   {scr.size().width()} × {scr.size().height()}" for i,scr in enumerate(QApplication.screens()))])
         monitors.setCurrentIndex(self.s.find_screen+1 if self.s.find_screen+1<monitors.count() else 0)
