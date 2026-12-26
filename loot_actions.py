@@ -114,6 +114,14 @@ class Action(QPushButton):
             p.scale(1-amount,1-amount)
             p.translate(-r.center())
         selected=self.primary or self.isChecked()
+        if not self.isEnabled():
+            p.setPen(QColor(RULE))
+            p.drawRect(r)
+            p.setFont(font(14,True))
+            p.setPen(QColor("#858886"))
+            p.drawText(r,Qt.AlignmentFlag.AlignCenter,self.text())
+            p.end()
+            return
         p.setPen(QPen(QColor(GOLD if self.hasFocus() or selected else EDGE),2 if self.hasFocus() else 1))
         p.setBrush(QColor(PRESS if self.isDown() else PRIMARY if self.primary else "#47331f" if self.isChecked() else BUTTON))
         p.drawRoundedRect(r,RADIUS,RADIUS)
@@ -155,6 +163,15 @@ class LootActions(QWidget):
         box=QVBoxLayout(self)
         box.setContentsMargins(PAD,GAP,PAD,PAD)
         box.setSpacing(GAP)
+        navigation=QHBoxLayout()
+        navigation.setSpacing(GAP)
+        self.more=Action("Подробнее")
+        self.previous=Action("Назад")
+        self.next_page=Action("Далее")
+        for b in (self.more,self.previous,self.next_page):
+            b.setFixedHeight(26)
+            navigation.addWidget(b,1)
+        box.addLayout(navigation)
         self.set_picker=QWidget()
         sets=QHBoxLayout(self.set_picker)
         sets.setContentsMargins(0,0,0,0)
@@ -184,9 +201,19 @@ class LootActions(QWidget):
         box.addLayout(row)
 
     def set_motion(self,enabled):
-        for b in (self.save,self.cancel,*self.tabs.values(),*self.set_tabs.values()):
+        for b in (self.more,self.previous,self.next_page,self.save,self.cancel,*self.tabs.values(),*self.set_tabs.values()):
             b.motion=enabled
             if not enabled:b.reset()
+
+    def show_page(self,card):
+        page=card.page
+        pages=card.details.pageCount()
+        self.more.setText(f"Сводка   ·   {page}/{pages}" if page else
+                          f"Подробнее   ·   скрыто строк: {card.hidden}" if card.hidden else "Подробнее и источники")
+        self.previous.setVisible(bool(page))
+        self.next_page.setVisible(bool(page))
+        self.previous.setEnabled(page>1)
+        self.next_page.setEnabled(page<pages)
 
     def configure(self,change,shortcut):
         index=HAND_SETS.get(change.slot)
@@ -236,7 +263,7 @@ class LootActions(QWidget):
         if change.listing:
             self.save.setText("Сравнить следующий лот")
             self.save.setAccessibleName("Сравнить следующий лот из буфера")
-        self.setFixedHeight(PAD+GAP+HEIGHT+(HEIGHT+GAP)*(int(pick)+int(show_sets)))
+        self.setFixedHeight(PAD+GAP+26+GAP+HEIGHT+(HEIGHT+GAP)*(int(pick)+int(show_sets)))
         self.layout().activate()
 
     def enterEvent(self,event):

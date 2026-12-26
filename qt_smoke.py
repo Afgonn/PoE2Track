@@ -174,6 +174,66 @@ def check_node_identity(w,app,directory):
     w.switch(SKILL)
 
 
+def check_comparison_sizes(w,directory,scenario):
+    from dataclasses import replace
+    from unittest.mock import patch
+    from PySide6.QtCore import QRect
+    card,actions=w.find_card,w.actions
+    original=card.content
+    content=original
+    loss="↓  нет → -15%  сопротивление огню"
+    if scenario=="sword":
+        assert (card.old,card.new)==(48,54)
+        content=replace(original,candidate=replace(original.candidate,
+            display_name="Алый клинок мстительного возмездия древних воителей"))
+    if scenario=="trade":
+        advice=replace(original.decision,tone="caution",title="Проверьте потери",
+                       reason="Снижается сопротивление огню.",changes=(loss,*original.decision.changes))
+        content=replace(original,decision=advice)
+    for width,height in ((800,450),(1024,576),(1366,768),(1920,1080),(3440,1440)):
+        area=QRect(0,0,width,height)
+        with patch.object(w,"find_area",return_value=area):
+            card.fill(content,w.card_area())
+            actions.show_page(card)
+            w.position_result(card)
+            actions.layout().activate()
+            assert area.contains(card.geometry().united(actions.geometry()))
+            assert card.windowFlags()&Qt.WindowType.WindowTransparentForInput
+            assert not card.all_changes or card.lines
+            if scenario=="trade":assert card.lines[0]==loss and not w.equip_hot
+            if scenario=="sword":
+                assert actions.set_tabs[2].isChecked() and actions.tabs["Weapon2"].isChecked()
+                if width==800:assert card.hidden and str(card.hidden) in actions.more.text()
+            for b in actions.findChildren(QPushButton):
+                if b.isVisible():
+                    assert actions.rect().contains(b.geometry().translated(b.parentWidget().mapTo(actions,QPoint())))
+            capture_finding(w,directory/f"{scenario}-{width}.png")
+            actions.more.click()
+            assert card.page==1 and not w.timeout.isActive()
+            text=card.details.toPlainText()
+            assert all(line in text for line in [content.decision.reason,*card.all_changes,*card.full_sources])
+            assert all(row[0] in text for row in card.all_goals)
+            if scenario=="sword":assert content.candidate.display_name in text
+            for page in range(1,card.details.pageCount()+1):
+                assert card.page==page
+                if width==800:capture_finding(w,directory/f"{scenario}-details-{page}.png")
+                if actions.next_page.isEnabled():actions.next_page.click()
+            if card.page>1:
+                actions.previous.click()
+                assert card.page==card.details.pageCount()-1
+            actions.more.click()
+            assert not card.page
+    for score in (0,None):
+        card.fill(replace(original,report=replace(original.report,score=score)),w.card_area())
+        w.position_result(card)
+        actions.show_page(card)
+        assert card.new==score
+        if scenario=="sword":capture_finding(w,directory/f"score-{score}.png")
+    card.fill(original,w.card_area())
+    actions.show_page(card)
+    w.position_result(card)
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -382,6 +442,7 @@ def run(w,app):
     w.commit_change()
     assert s.copies["Boots1"]==saved_boots
     capture_finding(w,directory/"trade-preview.png")
+    check_comparison_sizes(w,directory,"trade")
     w.show_result(lot.replace("15%","5%"),trade=True)
     assert w.find_card.new<w.find_card.old and not w.pending_gear.saved
     w.actions.cancel.click()
@@ -445,6 +506,7 @@ def run(w,app):
     s.current.level=12  # Reapply the synthetic level after rebuilding the snapshot.
     w.show_result(better.replace("+6% to Lightning Resistance","+30 to maximum Life"))
     assert "Оставьте надетую" in w.result_body.text()
+    check_comparison_sizes(w,directory,"loss")
     assert s.copies["Boots1"].item=="Other boots"
     w.dismiss_result()
     report["compared_equipped"]=True
@@ -454,6 +516,7 @@ def run(w,app):
     app.processEvents()
     assert w.find_card.content.row.entry.key=="Ring2"
     capture_finding(w,directory/"rings.png")
+    check_comparison_sizes(w,directory,"ring")
     w.actions.save.click()
     assert "Ring2" in s.copies and "Ring1" not in s.copies
     w.actions.save.click()
@@ -489,6 +552,8 @@ def run(w,app):
     app.processEvents()
     assert w.find_card.content.equipped.display_name=="Мучимый укус"
     capture_finding(w,directory/"weapons.png")
+    check_comparison_sizes(w,directory,"sword")
+    report["comparison_sizes"]=True
     pick.tabs["Offhand2"].click()
     assert w.find_card.content.equipped.display_name=="Удар грома"
     pick.set_tabs[3].click()

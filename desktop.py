@@ -302,6 +302,9 @@ class Window(QWidget):
         self.trade_drop.dropped.connect(self.drop_listing)
         self.trade_drop.compare.clicked.connect(self.check_listing)
         self.trade_drop.help.clicked.connect(self.extension_help)
+        self.actions.more.clicked.connect(lambda:self.comparison_page(0))
+        self.actions.previous.clicked.connect(lambda:self.comparison_page(-1))
+        self.actions.next_page.clicked.connect(lambda:self.comparison_page(1))
         self.actions.hover.connect(self.hover_actions)
         self.actions.choose.connect(self.choose_slot)
         self.actions.commit.connect(self.card_action)
@@ -2050,9 +2053,17 @@ class Window(QWidget):
             self.equip_hot.close()
             self.equip_hot=None
 
+    def comparison_page(self,step):
+        if not self.pending_gear:return
+        card=self.find_card
+        card.page=max(1,min(card.page+step,card.details.pageCount())) if step else int(not card.page)
+        self.actions.show_page(card)
+        card.update()
+        self.hover_actions(self.actions.underMouse())
+
     def hover_actions(self,inside):
         if not self.pending_gear or not self.find_active or self.pending_gear.listing:return
-        if inside:self.timeout.stop()
+        if inside or (self.find_card.page and not self.pending_gear.saved):self.timeout.stop()
         else:self.timeout.start(1000*self.s.find_seconds)
 
     def choose_slot(self,slot):
@@ -2129,6 +2140,8 @@ class Window(QWidget):
         self.result_title.setText(decision.title)
         self.find_card.fill(Comparison(row,change.item,report,s.stage_label(s.stage),source,
                                       row.entry.source or s.build.source,before,decision,change.saved,change.listing),self.card_area())
+
+        self.actions.show_page(self.find_card)
 
     def card_area(self):
         area=self.find_area()
@@ -2309,7 +2322,9 @@ class Window(QWidget):
             for panel in (self.toast,self.find_card):
                 if panel.isVisible():
                     self.appear(panel,self.s.find_opacity/100,animate=False)
-                    if panel is self.find_card:panel.fill(panel.content,self.card_area())
+                    if panel is self.find_card:
+                        panel.fill(panel.content,self.card_area())
+                        if self.pending_gear:self.actions.show_page(panel)
                     self.position_result(panel)
             self.timeout.start(1000*self.s.find_seconds)
         heading.addWidget(button("Показать пример",preview,"flat"))
