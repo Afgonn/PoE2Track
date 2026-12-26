@@ -1,5 +1,6 @@
 """PoE2Track desktop client for Windows."""
 import ctypes
+import hotkeys
 from collections import Counter
 from ctypes import wintypes
 from html import escape
@@ -13,11 +14,11 @@ import app_updates as releases
 from catalog import TREE_INFO, MOD_INFO, MOD_INDEX, CURRENT
 from catalog_updates import CACHE, INTERVAL, metadata, check_updates
 from ru_catalog import INFO as RU_INFO, PASSIVES, from_en
-from PySide6.QtCore import QPropertyAnimation, QEasingCurve, Qt, QTimer, QSize, QPointF, QAbstractNativeEventFilter, QUrl, QSignalBlocker, QStandardPaths
+from PySide6.QtCore import QPropertyAnimation, QEasingCurve, Qt, QTimer, QSize, QPointF, QAbstractNativeEventFilter, QUrl, QSignalBlocker, QStandardPaths, Signal
 from PySide6.QtGui import QIcon, QDesktopServices, QShortcut, QKeySequence, QColor
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QFrame,QPushButton,QLineEdit,QComboBox,
     QVBoxLayout,QHBoxLayout,QScrollArea,QStackedWidget,QTextBrowser,QFileDialog,QInputDialog,
-    QDialog,QMessageBox,QListWidget,QListWidgetItem,QSizePolicy,QStyleFactory,QMenu,QSlider,QProgressBar,QCheckBox)
+    QDialog,QMessageBox,QListWidget,QListWidgetItem,QSizePolicy,QStyleFactory,QMenu,QSlider,QProgressBar,QCheckBox,QSpacerItem)
 from companion import title as target_title, caption as target_caption, status as target_status
 from companion import settings as hud_settings, Hud,SECTIONS,LIMITS,DEFAULTS,plain_stat,node_positions,passive_effects
 from catalog import ROOT, HASH, SLOTS, label, in_set, HAND_SETS
@@ -120,19 +121,31 @@ class PanelDialog(QDialog):
 
 
 class Hotkey(QAbstractNativeEventFilter):
-    def __init__(self,call,number=287,key=0x77,modifiers=3):
+    next_id=0x2000
+
+    def __init__(self,chord):
         super().__init__()
-        self.call=call
-        self.number=number
-        self.bound=bool(ctypes.windll.user32.RegisterHotKey(None,number,0x4000|modifiers,key))
+        self.chord=chord
+        self.call=None
+        self.number=Hotkey.next_id
+        Hotkey.next_id=0x2000 if self.number==0xbfff else self.number+1
+        self.key=hotkeys.native_keys(chord)
+        key,modifiers=self.key
+        self.bound=bool(ctypes.windll.user32.RegisterHotKey(None,self.number,0x4000|modifiers,key))
         if self.bound:
             QApplication.instance().installNativeEventFilter(self)
+        else:
+            code=ctypes.GetLastError()
+            self.error="Занято в Windows" if code==1409 else f"Отказ Windows ({code})"
 
     def nativeEventFilter(self,event,message):
         if event==b"windows_generic_MSG" or event==b"windows_dispatcher_MSG":
             msg=wintypes.MSG.from_address(int(message))
             if msg.message==0x312 and msg.wParam==self.number:
-                QTimer.singleShot(0,self.call)
+                call=self.call
+                modal=QApplication.activeModalWidget()
+                if call and not (modal and modal.objectName()=="hotkeyDialog"):
+                    QTimer.singleShot(0,lambda:call() if self.bound and self.call is call else None)
                 return True,0
         return False,0
 
@@ -141,6 +154,7 @@ class Hotkey(QAbstractNativeEventFilter):
             ctypes.windll.user32.UnregisterHotKey(None,self.number)
             QApplication.instance().removeNativeEventFilter(self)
             self.bound=False
+            self.call=None
 
 
 class ProgressOverlay(QFrame):
@@ -206,7 +220,7 @@ class ProgressOverlay(QFrame):
         self.move(area.x()+8+round((area.width()-self.width()-16)*opts["x"]/100),
                   area.y()+8+round((area.height()-self.height()-16)*opts["y"]/100))
         self.setWindowOpacity(max(0.8,opts["opacity"]/100))
-        self.hint.setText("Ctrl+Alt+F10   ·   Свернуть и вернуться к игре" if self.owner.edit_hot.bound else "Ctrl+Alt+F10 занято   ·   Нажмите «Свернуть»")
+        self.update_hint()
         old=self.items.currentRow()
         scroll=self.items.verticalScrollBar().value()
         keep=focus is None and self.kind==kind and 0<=old<len(self.rows)
@@ -234,6 +248,11 @@ class ProgressOverlay(QFrame):
         elif self.items.currentItem():self.items.scrollToItem(self.items.currentItem())
         self.selected(self.items.currentRow())
 
+    def update_hint(self):
+        key=self.owner.s.hotkeys["editor"]
+        self.hint.setText(key+"   ·   Свернуть и вернуться к игре" if "editor" in self.owner.keys.active
+                          else key+" занято   ·   Нажмите «Свернуть»")
+
     def selected(self,i):
         row=self.rows[i] if 0<=i<len(self.rows) else None
         if row and row.entry.kind==TREE:
@@ -251,6 +270,8 @@ class ProgressOverlay(QFrame):
 
 
 class Window(QWidget):
+    key_context_changed=Signal()
+
     def __init__(self,state):
         super().__init__()
         self.s=state
@@ -275,13 +296,9 @@ class Window(QWidget):
         self.setMinimumSize(min(915,geo.width()-45),min(456,geo.height()-60))
         self.resize(min(1440,geo.width()-45),min(900,geo.height()-60))
         self.hud=Hud(self.art,self.s.hud_options)
-        self.hud_keys=[]
-        self.hot=Hotkey(self.toggle)
-        self.edit_hot=Hotkey(self.toggle_editor,289,0x79)
+        self.keys=hotkeys.Bindings(Hotkey)
         self.editor=ProgressOverlay(self)
         self.restore_hud=False
-        self.quick_hot=Hotkey(self.quick_check,288,0x78) if self.s.quick else None
-        self.lot_hot=Hotkey(self.check_listing,292,0x78,7) if self.s.lot_shortcut else None
         self.toast=QFrame(None,Qt.WindowType.Tool|Qt.WindowType.WindowStaysOnTopHint|Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowDoesNotAcceptFocus|Qt.WindowType.WindowTransparentForInput)
         self.toast.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.toast.setObjectName("hud")
@@ -300,7 +317,7 @@ class Window(QWidget):
         self.undo_clock.setInterval(200)
         self.undo_clock.timeout.connect(self.update_undo_time)
         self.find_card=ComparisonCard()
-        self.pending_gear=self.equip_hot=None
+        self.pending_gear=None
         self.actions=LootActions()
         self.trade_drop=TradeDrop()
         self.trade_drop.dropped.connect(self.drop_listing)
@@ -321,6 +338,8 @@ class Window(QWidget):
         self.tip_timer.timeout.connect(self.reveal_item)
         QApplication.instance().applicationStateChanged.connect(self.cancel_hover)
         self.build_ui()
+        self.sync_keys()
+        QApplication.instance().applicationStateChanged.connect(self.retry_keys)
         self.set_motion(self.s.animations)
         self.refresh()
         self.timer=QTimer(self)
@@ -390,7 +409,8 @@ class Window(QWidget):
         self.current_source=text("",12,GRAY)
         self.current_source.setAlignment(Qt.AlignmentFlag.AlignCenter)
         rail.addWidget(self.current_source)
-        rail.addSpacing(10)
+        self.rail_gaps=[QSpacerItem(0,h) for h in (10,8,8)]
+        rail.addItem(self.rail_gaps[0])
         rule()
         sections=layout(gap=0)
         rail.addLayout(sections)
@@ -400,7 +420,7 @@ class Window(QWidget):
             self.tabs[k]=b
             sections.addWidget(b)
         rule()
-        rail.addSpacing(8)
+        rail.addItem(self.rail_gaps[1])
         links=layout(gap=0)
         rail.addLayout(links)
         def link(title,fn,icon):
@@ -417,6 +437,7 @@ class Window(QWidget):
         self.catalog_btn.setToolTip("Дерево пассивок и свойства экипировки")
         self.settings_btn=link("Настройки",self.overlay_options,"settings")
         self.settings_btn.setToolTip("Настроить оверлей")
+        self.keys_btn=link("Горячие клавиши",self.key_options,"keyboard")
         rail.addStretch()
         rule()
         footer=layout(gap=0)
@@ -427,7 +448,7 @@ class Window(QWidget):
                              button("Как пользоваться",self.help,"flat"),self.release_btn]
         for action in self.footer_actions:footer.addWidget(action)
         self.release_label()
-        rail.addSpacing(8)
+        rail.addItem(self.rail_gaps[2])
         self.dashboard=QWidget()
         self.landing=QWidget()
         shell.addWidget(self.landing,1)
@@ -774,7 +795,7 @@ class Window(QWidget):
 
     def resize_panels(self):
         narrow=self.width()<1170
-        low=self.height()<800
+        low=self.height()<840
         compact=self.height()<640
         changed=getattr(self,"compact",compact)!=compact
         self.compact=compact
@@ -793,7 +814,9 @@ class Window(QWidget):
         self.brand.setFixedHeight(36 if compact else 50 if low else 66)
         self.portrait.setFixedHeight(78 if compact else min(133 if low else 215,round(width*.8)))
         for b in self.tabs.values():b.setFixedHeight(36 if compact else 44 if low else 61)
-        for b in (self.catalog_btn,self.toggle_btn,self.settings_btn,self.export_btn):
+        for gap,height in zip(self.rail_gaps,(10,8,8)):
+            gap.changeSize(0,0 if compact else height)
+        for b in (self.catalog_btn,self.toggle_btn,self.settings_btn,self.export_btn,self.keys_btn):
             b.setFixedHeight(28 if compact else 36 if low else 46)
             b.setStyleSheet("padding-left:6px;font-size:13px" if width<222 else "")
         for b in self.footer_actions:
@@ -1103,7 +1126,7 @@ class Window(QWidget):
         show=bool(row and row.entry.kind==GEAR and not row.outside)
         self.lot_btn.setVisible(bool(row and row.entry.kind==GEAR))
         self.lot_btn.setToolTip("Выделите один лот на сайте Trade от названия до цены, нажмите Ctrl+C и сравните без записи."+
-            ("\nCtrl+Alt+Shift+F9" if self.lot_hot and self.lot_hot.bound else ""))
+            ("\n"+self.s.hotkeys["trade"] if "trade" in self.keys.active else ""))
         self.trade_btn.setVisible(show)
         self.trade_options.setVisible(show)
         if not show:return
@@ -1348,12 +1371,14 @@ class Window(QWidget):
         if self.editor.isVisible():
             self.editor.hide()
             self.hud.setVisible(self.restore_hud)
+            self.sync_keys()
             self.toggle_btn.setChecked(self.restore_hud)
             return
         if self.s.empty or QApplication.activeModalWidget():return
         self.restore_hud=self.hud.isVisible()
         row=self.hud.row if self.restore_hud else self.pick
         self.hud.hide()
+        self.sync_keys()
         self.editor.fill(row.entry.kind if row else self.kind,row.requirement if row else None)
         self.editor.show()
         if self.editor.items.currentItem():self.editor.items.scrollToItem(self.editor.items.currentItem())
@@ -1363,15 +1388,9 @@ class Window(QWidget):
         if self.s.empty:return
         show=not self.hud.isVisible() and not self.editor.isVisible()
         self.editor.hide()
-        if show:
-            self.hud_keys=[Hotkey(lambda i=i:self.overlay_key(i),300+i,0x6f+i) for i in (5,6,7)]
-            self.hud.available={i for i,k in zip((5,6,7,8),[*self.hud_keys,self.hot]) if k.bound}
-            if self.edit_hot.bound:self.hud.available.add(10)
-            self.hud.refresh(self.s)
-        else:
-            for key in self.hud_keys:key.close()
-            self.hud_keys=[]
+        if show:self.hud.refresh(self.s)
         self.hud.setVisible(show)
+        self.sync_keys()
         self.toggle_btn.setChecked(show)
 
     def newer_release(self):
@@ -1562,9 +1581,81 @@ class Window(QWidget):
         update()
         d.exec()
 
+    @property
+    def equip_hot(self):
+        return self.keys.active.get("save") or self.keys.active.get("undo")
+
+    def key_callbacks(self,quick,trade):
+        callbacks={"overlay":self.toggle,"editor":self.toggle_editor}
+        if self.hud.isVisible():
+            for n in (5,6,7):callbacks[hotkeys.HUD[n]]=lambda i=n:self.overlay_key(i)
+        if trade:callbacks["trade"]=self.check_listing
+        if quick:
+            callbacks["quick"]=self.quick_check
+            change=self.pending_gear
+            if change and not change.listing and change.current(self.s):
+                undo=change.saved
+                def trigger():
+                    if self.pending_gear is change and change.saved==undo:self.actions.save.click()
+                callbacks["undo" if undo else "save"]=trigger
+        return callbacks
+
+    def retry_keys(self,state):
+        if (state==Qt.ApplicationState.ApplicationActive and self.keys.failed
+                and self.isVisible() and not QApplication.activeModalWidget()):
+            self.sync_keys()
+
+    def sync_keys(self):
+        self.keys.sync(self.s.hotkeys,self.key_callbacks(self.s.quick,self.s.lot_shortcut))
+        self.key_hints()
+        self.key_context_changed.emit()
+
+    def required_keys(self,keys,quick,trade):
+        changed={name for name in keys if keys[name]!=self.s.hotkeys[name]}
+        if quick and not self.s.quick:changed.add("quick")
+        if trade and not self.s.lot_shortcut:changed.add("trade")
+        return changed
+
+    def apply_keys(self,keys,quick,trade,profile=None):
+        keys={name:hotkeys.canonical(keys.get(name)) for name in hotkeys.DEFAULTS}
+        target=profile or self.s
+        previous=(target.hotkeys,target.quick,target.lot_shortcut)
+        def persist():
+            target.hotkeys,target.quick,target.lot_shortcut=keys.copy(),quick,trade
+            try:target.save()
+            except Exception:
+                target.hotkeys,target.quick,target.lot_shortcut=previous
+                raise
+        required=self.required_keys(keys,quick,trade)
+        errors=self.keys.sync(keys,self.key_callbacks(quick,trade),persist=persist,required=required)
+        if not errors and profile is None:self.key_hints()
+        return errors
+
+    def key_options(self):
+        from shortcut_panel import ShortcutPanel
+        self.sync_keys()
+        dialog=ShortcutPanel(self)
+        self.key_context_changed.connect(dialog.check)
+        self.appear(dialog)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def key_hints(self):
+        self.hud.available={i for i,name in hotkeys.HUD.items() if name in self.keys.active}
+        if self.hud.isVisible():self.hud.position()
+        self.editor.update_hint()
+        self.overlay_hint()
+        self.find_label()
+        self.trade_buttons(self.pick)
+        if self.pending_gear and self.actions.isVisible():
+            self.configure_actions(self.find_card.content.decision.tone)
+            self.update_undo_time()
+
     def overlay_hint(self):
-        toggle="Показать или скрыть"+("   ·   Ctrl+Alt+F8" if self.hot.bound else " кнопкой (F8 занята)")
-        edit="Отметки через «Настройки»"+(" или Ctrl+Alt+F10" if self.edit_hot.bound else " (F10 занята)")
+        def hint(name):
+            return "   ·   "+self.s.hotkeys[name] if name in self.keys.active else " (занято)"
+        toggle="Показать или скрыть"+hint("overlay")
+        edit="Отметки через «Настройки»"+hint("editor")
         self.toggle_btn.setToolTip(toggle+"\n"+edit if not self.s.empty else "Сначала откройте билд")
 
     def overlay_options(self):
@@ -1619,15 +1710,14 @@ class Window(QWidget):
         motion=QCheckBox("Анимации окон, переходов, дерева и оверлея")
         motion.setChecked(self.s.animations)
         box.addWidget(motion)
-        keys={5:"вид",6:"раздел",7:"далее",8:"скрыть"}
-        active="     ".join(f"F{i} {label}" for i,label in keys.items() if i in h.available)
-        if active and not self.s.empty:box.addWidget(text("Ctrl+Alt   /   "+active,14,MINT,True,True))
-        suffix="   ·   Ctrl+Alt+F10" if self.edit_hot.bound and not self.s.empty else ""
+        active="     ".join(hotkeys.hud_hints(self.s.hotkeys,h.available))
+        if active and not self.s.empty:box.addWidget(text(active,14,MINT,True,True))
+        suffix="   ·   "+self.s.hotkeys["editor"] if "editor" in self.keys.active and not self.s.empty else ""
         edit=button("Отметить прогресс"+suffix,lambda:(d.accept(),QTimer.singleShot(0,self.toggle_editor)))
         edit.setEnabled(not self.s.empty)
         box.addWidget(edit)
-        busy=[f"F{i}" for i in (5,6,7,8,10) if not self.s.empty and i not in h.available]
-        if busy:box.addWidget(text("Заняты сочетания Ctrl+Alt с "+", ".join(busy),13,GOLD,False,True))
+        busy=[self.s.hotkeys[name] for name in hotkeys.HUD.values() if not self.s.empty and name in self.keys.failed]
+        if busy:box.addWidget(text("Заняты сочетания · "+", ".join(busy),13,GOLD,False,True))
         box.addWidget(text("«В оверлей» закрепляет выбранную цель. Следующая цель или смена раздела снимет закрепление. Прогресс считает подтверждённые совпадения.",13,GRAY,False,True))
         actions=layout(h=True)
         box.addLayout(actions)
@@ -1650,13 +1740,7 @@ class Window(QWidget):
             if not shown and h.isVisible():self.toggle()
 
     def closeEvent(self,event):
-        for key in self.hud_keys:key.close()
-        self.hot.close()
-        self.edit_hot.close()
         self.editor.close()
-        if self.quick_hot:
-            self.quick_hot.close()
-        if self.lot_hot:self.lot_hot.close()
         self.cancel_hover()
         self.tip.close()
         self.clear_actions()
@@ -1665,6 +1749,7 @@ class Window(QWidget):
         self.find_card.close()
         self.toast.close()
         self.hud.close()
+        self.keys.close()
         super().closeEvent(event)
 
     def dialog(self,title):
@@ -1695,21 +1780,15 @@ class Window(QWidget):
             restored=Session(Path(filename))
             if restored.initial_error:raise ValueError(restored.initial_error)
             restored.config=self.s.config
-            restored.save()
+            errors=self.apply_keys(restored.hotkeys,restored.quick,restored.lot_shortcut,restored)
+            if errors:raise ValueError("Горячие клавиши · "+next(iter(errors.values())))
         except (ValueError,OSError) as exc:
             QMessageBox.warning(self,"Проверьте настройки",str(exc)[:350])
             return
         self.s=restored
         self.hud.options=hud_settings(restored.hud_options)
         self.set_motion(restored.animations)
-        if restored.quick and not self.quick_hot:self.quick_hot=Hotkey(self.quick_check,288,0x78)
-        if restored.lot_shortcut and not self.lot_hot:self.lot_hot=Hotkey(self.check_listing,292,0x78,7)
-        if not restored.lot_shortcut and self.lot_hot:
-            self.lot_hot.close()
-            self.lot_hot=None
-        if not restored.quick and self.quick_hot:
-            self.quick_hot.close()
-            self.quick_hot=None
+        self.sync_keys()
         self.refresh()
 
     def sources(self):
@@ -2013,7 +2092,7 @@ class Window(QWidget):
         self.tip.near(self.hover_point,area)
 
     def find_label(self):
-        suffix="  ·  Ctrl+Alt+F9" if self.quick_hot and self.quick_hot.bound else ""
+        suffix="  ·  "+self.s.hotkeys['quick'] if 'quick' in self.keys.active else ""
         self.clip.setText(("Проверить следующую" if self.find_active else "Проверить находку")+suffix)
         self.clip.setToolTip("Снова прочитать буфер. Настройки доступны через ПКМ." if self.find_active else "Настроить и проверить находку")
 
@@ -2054,7 +2133,7 @@ class Window(QWidget):
             d.deleteLater()
             return
         box.addWidget(text(f"В комплекте  ·  {version}",13,GOLD,True))
-        shortcut="Ctrl+Alt+Shift+F9 или " if self.lot_hot and self.lot_hot.bound else ""
+        shortcut=self.s.hotkeys['trade']+" или " if 'trade' in self.keys.active else ""
         box.addWidget(text(f"После подключения нажмите «Скопировать лот» под предметом, затем {shortcut}«Сравнить из буфера». Можно и перетащить выделение на панель.",14,WHITE,False,True))
         box.addWidget(text("1   Откройте страницу расширений в браузере",16,GOLD,True,True))
         urls={"Chrome":"chrome://extensions/","Edge":"edge://extensions/",
@@ -2097,9 +2176,7 @@ class Window(QWidget):
         self.operation_error=False
         self.pending_gear=None
         self.actions.hide()
-        if self.equip_hot:
-            self.equip_hot.close()
-            self.equip_hot=None
+        self.sync_keys()
 
     def comparison_page(self,step):
         if not self.pending_gear:return
@@ -2138,16 +2215,6 @@ class Window(QWidget):
         self.draw_change()
         self.popup(self.find_card,True,anchor=self.actions.y())
 
-    def bind_equip_hot(self):
-        if self.equip_hot:self.equip_hot.close()
-        self.equip_hot=None
-        change=self.pending_gear
-        if not (change and not change.listing and self.quick_hot and self.quick_hot.bound):return
-        undo=change.saved
-        def trigger():
-            if self.pending_gear is change and change.saved==undo:self.actions.save.click()
-        self.equip_hot=Hotkey(trigger,291 if undo else 290,0x7a,7 if undo else 3)
-
     def card_action(self):
         if self.pending_gear and self.pending_gear.listing:self.check_listing()
         else:self.commit_change()
@@ -2164,18 +2231,19 @@ class Window(QWidget):
             self.draw_change(error=str(exc) if isinstance(exc,ValueError) else
                              "Проверьте доступ к папке настроек и повторите попытку.")
         else:
-            self.bind_equip_hot()
+            self.sync_keys()
             self.refresh()
             self.draw_change(undone=not change.saved)
         self.popup(self.find_card,True)
 
     def configure_actions(self,tone):
-        bound=bool(self.equip_hot and self.equip_hot.bound)
-        self.actions.configure(self.pending_gear,bound,tone,self.operation_error)
+        name="undo" if self.pending_gear.saved else "save"
+        key=self.s.hotkeys[name]
+        bound=name in self.keys.active
+        self.actions.configure(self.pending_gear,key if bound else "",tone,self.operation_error)
         tip=""
-        if self.equip_hot:
-            key="Ctrl+Alt+Shift+F11" if self.pending_gear.saved else "Ctrl+Alt+F11"
-            tip=key+("   ·   доступно" if bound else "   ·   занято")
+        if bound:tip=key+"   ·   доступно"
+        elif name in self.keys.failed:tip=key+"   ·   "+self.keys.failed[name]
         self.actions.save.setToolTip(tip)
 
     def draw_change(self,error="",undone=False):
@@ -2248,7 +2316,7 @@ class Window(QWidget):
                     decision=Advice("Пример · "+decision.title,"Проверьте положение окна и непрозрачность.",decision.tone,decision.changes)
                 if not example and row.entry.key in options:
                     self.pending_gear=QuickChange(s,item,options,row.entry.key,source,lot)
-                    self.bind_equip_hot()
+                    self.sync_keys()
                     self.draw_change()
                 else:
                     panel.fill(Comparison(row,item,report,stage,source,s.build.source,
@@ -2364,9 +2432,8 @@ class Window(QWidget):
     def check_dialog(self):
         d,box=self.dialog("Проверить находку")
         d.setObjectName("findDialog")
-        quick=bool(self.quick_hot and self.quick_hot.bound)
-        key=" или Ctrl+Alt+F9" if quick else ""
-        box.addWidget(text("Скопируйте вещь в игре через Ctrl+C. Нажмите кнопку проверки"+key+". Повторная проверка сразу заменяет результат.",14,WHITE,False,True))
+        instruction=text("",14,WHITE,False,True)
+        box.addWidget(instruction)
         box.addWidget(text("Выберите набор и руку на карточке. Запись меняет только трекер. Доступное сочетание указано на кнопке записи или отмены.",13,GRAY,False,True))
         heading=layout(h=True)
         box.addLayout(heading)
@@ -2441,41 +2508,39 @@ class Window(QWidget):
         box.addWidget(text("На Trade выделите один лот от названия до цены и нажмите Ctrl+C. Сравнение лота не меняет экипировку.",13,GRAY,False,True))
         box.addWidget(button("Сравнить лот из буфера",lambda:(d.accept(),self.check_listing())))
         box.addWidget(button("Подключить расширение Trade…",self.extension_help,"flat"))
-        def key_state(key):
-            return "выключено" if key is None else "доступно" if key.bound else "занято"
+        def command(name):
+            status="доступно" if name in self.keys.active else "занято" if name in self.keys.failed else "выключено"
+            return self.s.hotkeys[name]+"   ·   "+status
         def lot_label():
-            return "Лоты   ·   Ctrl+Alt+Shift+F9   ·   "+key_state(self.lot_hot)
+            return "Лоты   ·   "+command("trade")
         lot_shortcut=QCheckBox(lot_label())
         lot_shortcut.setChecked(self.s.lot_shortcut)
+        def enable(quick,trade):
+            try:
+                errors=self.apply_keys(self.s.hotkeys,quick,trade)
+                if not errors:return True
+                reason=next(iter(errors.values()))+". Выберите другое сочетание в «Горячих клавишах»."
+            except OSError as exc:reason=str(exc)
+            QMessageBox.warning(d,"Настройки не сохранены",reason)
+            return False
         def bind_lot(on):
-            if self.lot_hot:self.lot_hot.close()
-            self.lot_hot=Hotkey(self.check_listing,292,0x78,7) if on else None
-            self.s.lot_shortcut=on
-            self.trade_buttons(self.pick)
-            lot_shortcut.setText(lot_label())
-            try:self.s.save()
-            except OSError as exc:QMessageBox.warning(d,"Настройки не сохранены",str(exc))
+            if not enable(self.s.quick,on):
+                with QSignalBlocker(lot_shortcut):lot_shortcut.setChecked(self.s.lot_shortcut)
+            update_commands()
         lot_shortcut.toggled.connect(bind_lot)
         box.addWidget(lot_shortcut)
         def toggle_key():
-            if self.quick_hot:
-                self.quick_hot.close()
-                self.quick_hot=None
-            else:
-                self.quick_hot=Hotkey(self.quick_check,288,0x78)
-                if not self.quick_hot.bound:
-                    self.quick_hot=None
-                    raise ValueError("Клавиша занята. Используйте кнопку проверки.")
-            self.s.quick=bool(self.quick_hot)
-            self.find_label()
-            if self.pending_gear:
-                self.bind_equip_hot()
-                self.configure_actions(self.find_card.content.decision.tone)
-                self.update_undo_time()
-            self.trade_buttons(self.pick)
-            self.s.save()
-        command="Отключить" if self.quick_hot else "Включить"
-        box.addWidget(button(command+" проверку   ·   Ctrl+Alt+F9   ·   "+key_state(self.quick_hot),lambda:self.execute(d,toggle_key)))
+            if enable(not self.s.quick,self.s.lot_shortcut):d.accept()
+        quick_button=button("",toggle_key)
+        box.addWidget(quick_button)
+        def update_commands():
+            key=" или "+self.s.hotkeys["quick"] if "quick" in self.keys.active else ""
+            instruction.setText("Скопируйте вещь в игре через Ctrl+C. Нажмите кнопку проверки"+key+". Повторная проверка сразу заменяет результат.")
+            action="Отключить" if self.s.quick else "Включить"
+            quick_button.setText(action+" проверку   ·   "+command("quick"))
+            lot_shortcut.setText(lot_label())
+        update_commands()
+        box.addWidget(button("Горячие клавиши…",lambda:(d.accept(),self.key_options()),"flat"))
         box.addWidget(button("Указать вещь как надетую…",lambda:(d.accept(),self.copy_item()),"flat"))
         d.exec()
 

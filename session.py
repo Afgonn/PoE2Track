@@ -5,6 +5,7 @@ from datetime import datetime
 import json
 from hashlib import sha256
 from pathlib import Path
+import hotkeys
 from catalog_updates import state_dir, APP_DIR, BIN_DIR
 from catalog import ROOT, SLOTS, HAND_SETS, label
 from model import GEAR, SKILL, TREE, KINDS, OK, NEED, EXTRA, ABSENT, FIT, EARLY, UNKNOWN, Source, Snapshot, Entry, Row, compare
@@ -153,6 +154,7 @@ class Session:
         self.books={}
         self.name=""
         self.quick=False
+        self.hotkeys=hotkeys.DEFAULTS.copy()
         self.catalog_auto=False
         self.release_auto=True
         self.animations=True
@@ -183,6 +185,7 @@ class Session:
         try:
             if config and config.is_file():
                 cfg=json.loads(config.read_text("utf8"))
+                self.hotkeys=hotkeys.preferences(cfg.get("hotkeys"))
                 if cfg.get("build"):
                     try:
                         self.goal=Watch(bundled_path(cfg["build"]))
@@ -268,6 +271,7 @@ class Session:
                  trade_league=self.trade_league,trade_exact=self.trade_exact,trade_flexible=self.trade_flexible,lot_shortcut=self.lot_shortcut,
                  name=self.name,log=str(self.log.path) if self.log else "",marks=self.marks,main_choices=self.main_choices,hud=self.hud_options,
                  hero=str(self.hero.path) if self.hero else "")
+        if self.hotkeys!=hotkeys.DEFAULTS:cfg["hotkeys"]=self.hotkeys
         self.config.parent.mkdir(parents=True,exist_ok=True)
         temp=self.config.with_suffix(".tmp")
         temp.write_text(json.dumps(cfg,ensure_ascii=False),"utf8")

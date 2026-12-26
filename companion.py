@@ -1,5 +1,6 @@
 """Read-only, event-driven game overlay. Never receives game input."""
 import re
+from hotkeys import hud_hints
 from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QPainter,QPen,QColor,QLinearGradient,QFontMetrics
 from PySide6.QtWidgets import QApplication,QWidget
@@ -221,7 +222,14 @@ class Hud(QWidget):
     def position(self):
         opts=self.options
         area=self.area()
-        height=102 if opts["compact"] else 232+self.body_height
+        self.key_lines=[]
+        metrics=QFontMetrics(font(12,True))
+        for hint in hud_hints(self.s.hotkeys,self.available):
+            if self.key_lines and metrics.horizontalAdvance(self.key_lines[-1]+"    "+hint)<=360:
+                self.key_lines[-1]+="    "+hint
+            else:self.key_lines.append(hint)
+        if not self.key_lines:self.key_lines=["Управление в окне PoE2Track"]
+        height=102 if opts["compact"] else 232+self.body_height+20*(len(self.key_lines)-1)
         self.factor=min(opts["scale"]/100,(area.width()-16)/WIDTH,(area.height()-16)/height)
         self.setFixedSize(round(WIDTH*self.factor),round(height*self.factor))
         self.setWindowOpacity(opts["opacity"]/100)
@@ -360,13 +368,14 @@ class Hud(QWidget):
             write(p,15,y+9,355,25,"Нет открытых целей",MINT,17,True)
             write(p,15,y+36,355,21,"Выберите другой раздел или этап билда",GRAY,13)
         p.restore()
-        p.fillRect(QRectF(15,h-26,355,1),QColor("#544b3f"))
+        lines=[stage+"   ·   "+tag] if mini else self.key_lines
+        footer=h-20*(len(lines)-1)
+        p.fillRect(QRectF(15,footer-26,355,1),QColor("#544b3f"))
         if not mini:
             src=r.origin if r and r.origin else s.build.source
             text=short_source(src)
             if not r or not r.origin:text="Цель  ·  "+text
-            write(p,16,h-50,355,19,text,GRAY,11)
-        keys="   ".join(f"F{i} {v}" for i,v in [(5,"вид"),(6,"раздел"),(7,"далее"),(8,"скрыть"),(10,"отметки")] if i in self.available)
-        footer=(stage+"   ·   "+tag) if mini else ("Ctrl+Alt   /   "+keys if keys else "Управление в окне PoE2Track")
-        write(p,12,h-24,362,20,footer,GRAY,12,True,True)
+            write(p,16,footer-50,355,19,text,GRAY,11)
+        for i,line in enumerate(lines):
+            write(p,12,footer-24+i*20,362,20,line,GRAY,12,True,True)
         p.end()

@@ -318,64 +318,236 @@ def dialog_labels(app,open_dialog,path,focus_save=False):
 
 
 def check_shortcuts(w,app,directory,better,lot):
-    import sys
+    import hotkeys
     from unittest.mock import patch
-    module=sys.modules[type(w).__module__]
-    class Registration:
-        def __init__(self,call,number=287,key=0x77,modifiers=3):
-            self.call=call
-            self.bound=number not in busy
-            self.key=key,modifiers
-        def close(self):self.bound=False
+    from shortcut_panel import ShortcutPanel
+    from PySide6.QtWidgets import QScrollArea
+    from PySide6.QtTest import QTest
 
-    original=w.s.copies.copy()
-    with patch.object(module,"Hotkey",Registration):
-        for blocked in ((),(305,),(306,),(307,),(287,),(289,),(305,306,307,287,289)):
-            busy=set(blocked)
-            with patch.object(w,"hot",Registration(None)),patch.object(w,"edit_hot",Registration(None,289)):
-                w.overlay_hint()
-                captions=dialog_labels(app,w.overlay_options,directory/("overlay-"+("-".join(map(str,blocked)) or "free")+".png"))
-                assert not w.hud.isVisible()
-                for key,number,name in ((5,305,"вид"),(6,306,"раздел"),(7,307,"далее"),(8,287,"скрыть"),(10,289,"")):
-                    command=f"F{key} {name}" if name else "Ctrl+Alt+F10"
-                    assert (command in captions)==(number not in busy)
-                assert ("Ctrl+Alt+F8" in w.toggle_btn.toolTip())==(287 not in busy)
-                assert ("Ctrl+Alt+F10" in w.toggle_btn.toolTip())==(289 not in busy)
-                assert "Отметить прогресс" in captions
-        w.overlay_hint()
-        for state,blocked in (("off",()),("quick",(288,)),("trade",(292,)),("both",(288,292)),("free",())):
-            busy=set(blocked)
-            with patch.object(w,"quick_hot",None if state=="off" else Registration(None,288)), \
-                 patch.object(w,"lot_hot",None if state=="off" else Registration(None,292)), \
-                 patch.object(w.s,"lot_shortcut",state!="off"):
-                w.find_label()
-                labels=dialog_labels(app,w.check_dialog,directory/f"keys-{state}.png")
-                for number,key in ((288,"Ctrl+Alt+F9"),(292,"Ctrl+Alt+Shift+F9")):
-                    status="выключено" if state=="off" else "занято" if number in busy else "доступно"
-                    assert key+"   ·   "+status in labels
-                assert ("Ctrl+Alt+F9" in w.clip.text())==(state!="off" and 288 not in busy)
-                w.show_result(better)
-                assert bool(w.equip_hot)==(state!="off" and 288 not in busy)
-                w.dismiss_result()
-        with patch.object(w,"quick_hot",Registration(None,288)):
-            for blocked in ((),(290,),(291,),(290,291)):
-                busy=set(blocked)
-                w.show_result(better)
-                save=w.equip_hot
-                assert save.key==(0x7a,3) and ("Ctrl+Alt+F11" in w.actions.save.text())==(290 not in busy)
-                if save.bound:save.call()
-                else:w.actions.save.click()
-                undo=w.equip_hot
-                assert undo.key==(0x7a,7) and ("Ctrl+Alt+Shift+F11" in w.actions.save.text())==(291 not in busy)
-                save.call()
-                assert w.pending_gear.saved
-                if undo.bound:undo.call()
-                else:w.actions.save.click()
-                assert w.s.copies==original and not w.pending_gear.saved
-                w.show_result(lot,trade=True)
-                assert w.pending_gear.listing and not w.equip_hot and "F11" not in w.actions.save.text()
-                w.dismiss_result()
-    w.find_label()
+    live=set()
+    busy=set()
+    class Registration:
+        def __init__(self,chord):
+            self.chord=chord
+            self.bound=chord not in busy|live
+            self.error="Занято в Windows"
+            if self.bound:live.add(chord)
+        def close(self):
+            if self.bound:live.remove(self.chord)
+            self.bound=False
+
+    def simulate(*blocked):
+        w.keys.close()
+        assert not live
+        busy.clear()
+        busy.update(hotkeys.DEFAULTS[name] for name in blocked)
+        w.sync_keys()
+
+    def capture(panel,name):
+        QTest.qWait(50)
+        assert panel.screen().availableGeometry().width()>=panel.width()
+        assert panel.screen().availableGeometry().height()>=panel.height()
+        scroll=panel.findChild(QScrollArea)
+        assert scroll.horizontalScrollBar().maximum()==0
+        if panel.screen().availableGeometry().height()>=516:assert scroll.verticalScrollBar().maximum()==0
+        assert panel.save.visibleRegion().boundingRect()==panel.save.rect()
+        assert panel.grab().save(str(directory/f"hotkeys-{name}.png"))
+
+    s=w.s
+    original=s.copies.copy()
+    with patch.object(w,"keys",hotkeys.Bindings(Registration)),patch.object(s,"quick",False), \
+         patch.object(s,"hotkeys",s.hotkeys.copy()),patch.object(s,"lot_shortcut",True):
+        for blocked in ((),*((n,) for n in hotkeys.HUD.values()),tuple(hotkeys.HUD.values())):
+            simulate(*blocked)
+            tag="-".join(blocked) or "free"
+            captions=dialog_labels(app,w.overlay_options,directory/f"overlay-{tag}.png")
+            assert not w.hud.isVisible()
+            for n,name in hotkeys.HUD.items():
+                hint=hotkeys.hud_hints(s.hotkeys,{n})[0]
+                assert (hint in captions)==(name not in blocked)
+            for name in ("overlay","editor"):
+                assert (s.hotkeys[name] in w.toggle_btn.toolTip())==(name not in blocked)
+            assert "Отметить прогресс" in captions
+        for state,blocked in (("off",()),("quick",("quick",)),("trade",("trade",)),
+                              ("both",("quick","trade")),("free",())):
+            s.quick=s.lot_shortcut=state!="off"
+            simulate(*blocked)
+            labels=dialog_labels(app,w.check_dialog,directory/f"keys-{state}.png")
+            for name in ("quick","trade"):
+                status="выключено" if state=="off" else "занято" if name in blocked else "доступно"
+                assert s.hotkeys[name]+"   ·   "+status in labels
+            assert ("Ctrl+Alt+F9" in w.clip.text())==(state!="off" and "quick" not in blocked)
+            w.show_result(better)
+            assert ("save" in w.keys.active)==(state!="off" and "quick" not in blocked)
+            w.dismiss_result()
+        for blocked in ((),("save",),("undo",),("save","undo")):
+            simulate(*blocked)
+            w.show_result(better)
+            save=w.keys.active.get("save")
+            assert ("Ctrl+Alt+F11" in w.actions.save.text())==("save" not in blocked)
+            previous=save.call if save else None
+            if previous:previous()
+            else:w.actions.save.click()
+            assert "save" not in w.keys.active
+            undo=w.keys.active.get("undo")
+            assert ("Ctrl+Alt+Shift+F11" in w.actions.save.text())==("undo" not in blocked)
+            if previous:previous()
+            assert w.pending_gear.saved
+            if undo:undo.call()
+            else:w.actions.save.click()
+            assert s.copies==original and not w.pending_gear.saved
+            w.show_result(lot,trade=True)
+            assert w.pending_gear.listing and not w.equip_hot and "F11" not in w.actions.save.text()
+            w.dismiss_result()
+
+        s.quick=False
+        simulate("overlay")
+        assert "overlay" in w.keys.failed
+        busy.clear()
+        w.retry_keys(Qt.ApplicationState.ApplicationActive)
+        assert "overlay" in w.keys.active
+        assert set(w.apply_keys(dict(s.hotkeys,quick=" alt + ctrl + f8 "),False,True))=={"overlay","quick"}
+        panel=ShortcutPanel(w)
+        panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        panel.show()
+        assert len(panel.fields)==9 and not panel.enabled["quick"].isChecked()
+        capture(panel,"default")
+        panel.fields["quick"][1].setCurrentText("F8")
+        assert not panel.save.isEnabled() and "Повтор" in panel.states["overlay"].text()
+        capture(panel,"duplicate")
+        panel.cancel.click()
+        assert not s.quick and s.hotkeys==hotkeys.DEFAULTS
+        panel.deleteLater()
+
+        w.toggle()
+        w.show_result(better)
+        w.actions.hover.emit(True)
+        panel=ShortcutPanel(w)
+        panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        panel.show()
+        panel.enabled["quick"].click()
+        for name,letter in zip(hotkeys.DEFAULTS,"ABCDEFGHL"):
+            panel.fields[name][1].setCurrentText(letter)
+        draft=panel.values()[0]
+        before=live.copy()
+        busy.add(draft["overlay"])
+        panel.save.click()  # A competing application acquired the chord since the last probe.
+        assert panel.isVisible() and not panel.save.isEnabled() and "Windows" in panel.states["overlay"].text()
+        assert live==before and not s.quick and s.hotkeys==hotkeys.DEFAULTS
+        capture(panel,"busy")
+        busy.clear()
+        panel.recheck.click()
+        with patch.object(s,"save",side_effect=OSError("test")):
+            panel.save.click()
+        assert live==before and panel.isVisible() and not s.quick and s.hotkeys==hotkeys.DEFAULTS
+        capture(panel,"write-error")
+        panel.recheck.click()
+        capture(panel,"custom")
+        panel.save.click()
+        assert not panel.isVisible() and s.quick and s.hotkeys==draft
+        assert set(w.keys.active)==set(hotkeys.DEFAULTS)-{"undo"}
+        panel.deleteLater()
+        assert draft["quick"] in w.clip.text() and draft["trade"] in w.lot_btn.toolTip()
+        assert draft["save"] in w.actions.save.text() and "F11" not in w.actions.save.text()
+        assert all(draft[name] in " ".join(w.hud.key_lines) for name in hotkeys.HUD.values())
+        assert draft["editor"] in w.editor.hint.text()
+        assert w.hud.grab().save(str(directory/"hotkeys-hud.png"))
+        capture_finding(w,directory/"hotkeys-save.png")
+        w.keys.active["save"].call()
+        assert "save" not in w.keys.active and draft["undo"] in w.actions.save.text()
+        capture_finding(w,directory/"hotkeys-undo.png")
+        w.keys.active["undo"].call()
+        assert s.copies==original
+        w.dismiss_result()
+        w.toggle_editor()
+        assert not set(("compact","next","section")).intersection(w.keys.active)
+        assert draft["editor"] in w.editor.hint.text()
+        w.toggle_editor()
+        assert "next" in w.keys.active
+        w.toggle()
+        assert "next" not in w.keys.active
+        panel=ShortcutPanel(w)
+        panel.reset.click()
+        assert panel.values()==(hotkeys.DEFAULTS,True,True)
+        panel.enabled["quick"].click()
+        panel.save.click()
+        assert s.hotkeys==hotkeys.DEFAULTS and not s.quick
+        panel.deleteLater()
+        w.keys.close()
+        assert not live
+    w.sync_keys()
+
+
+def check_native_shortcuts(w,app,directory):
+    """Use a separate Windows registration as a competitor, without sending keystrokes."""
+    import ctypes
+    from ctypes import wintypes
+    from session import Session
+    from unittest.mock import patch
+    from shortcut_panel import ShortcutPanel
+
+    def inspect():
+        dialog=app.activeModalWidget()
+        if isinstance(dialog,ShortcutPanel):
+            try:
+                status["panel"]=dialog.grab().save(str(directory/"hotkeys-windows.png"))
+                status["bounds"]=dialog.screen().availableGeometry().contains(dialog.geometry())
+            finally:dialog.reject()
+
+    status={}
+    QTimer.singleShot(100,inspect)
+    w.keys_btn.click()
+    assert status.get("panel") and status.get("bounds"),status
+    register=w.keys.register
+    for chord in ("Ctrl+Alt+Shift+F23","Ctrl+Alt+Shift+F24","Ctrl+Alt+Shift+F22"):
+        other=register(chord)
+        if not other.bound:continue
+        defaults=w.s.hotkeys.copy()
+        keys=dict(defaults,quick=chord)
+        try:
+            assert "quick" in w.keys.probe(keys)
+            old=w.keys.active.copy()
+            assert "quick" in w.apply_keys(keys,True,w.s.lot_shortcut)
+            assert w.keys.active==old and not w.s.quick and w.s.hotkeys==defaults
+            assert not set(old).intersection(w.keys.probe(keys))
+            status["conflict"]=w.keys.probe(keys)["quick"]
+        finally:other.close()
+        assert "quick" not in w.keys.probe(keys)
+        with TemporaryDirectory() as tmp,patch.object(w.s,"config",Path(tmp)/"local.json"):
+            assert not w.apply_keys(keys,True,w.s.lot_shortcut)
+            assert w.keys.active["quick"].chord==chord and chord in w.clip.text()
+            status["rebound"]=chord
+            # A local MSG structure exercises routing without posting input to any window.
+            native=w.keys.active["quick"]
+            calls=[]
+            native.call=lambda:calls.append(1)
+            msg=wintypes.MSG()
+            msg.message=0x312
+            msg.wParam=native.number
+            assert native.nativeEventFilter(b"windows_dispatcher_MSG",ctypes.addressof(msg))[0]
+            app.processEvents()
+            assert calls==[1]
+            native.nativeEventFilter(b"windows_dispatcher_MSG",ctypes.addressof(msg))
+            w.sync_keys()
+            app.processEvents()
+            assert calls==[1]
+            status["simulated_message"]=True
+            profile=Session(w.s.config)
+            assert profile.quick and profile.hotkeys==keys
+            before=w.s.config.read_bytes()
+            with patch.object(Path,"replace",side_effect=OSError("test")):
+                try:w.apply_keys(defaults,False,w.s.lot_shortcut)
+                except OSError:pass
+                else:raise AssertionError("Expected failed settings write")
+            assert w.s.config.read_bytes()==before and w.keys.active["quick"].chord==chord
+            assert w.s.hotkeys==keys and w.s.quick
+            assert not w.apply_keys(defaults,False,w.s.lot_shortcut)
+            assert "quick" not in w.keys.active and not Session(w.s.config).quick
+            assert "quick" not in w.keys.probe(keys)
+            status["rollback"]=True
+        status["released"]=chord
+        break
+    return status
 
 
 def check_window_sizes(w,app,directory):
@@ -405,7 +577,7 @@ def check_window_sizes(w,app,directory):
         assert w.scroll.horizontalScrollBar().maximum()==0
         assert not w.details.horizontalScrollBar().isVisible()
         assert w.state.height()>=w.state.heightForWidth(w.state.width())
-        inside(w,[w.rail,w.dashboard,w.stack,w.inspector,w.clip,w.search,w.status,w.settings_btn,*w.footer_actions])
+        inside(w,[w.rail,w.dashboard,w.stack,w.inspector,w.clip,w.search,w.status,w.settings_btn,w.keys_btn,*w.footer_actions])
         inside(w.inspector,[w.side_heading,w.pin_btn,w.subject,w.alt,w.state,w.details,
                             w.manage_slot,w.grade_help,w.drop_btn,*w.modes.values()])
         assert w.grab().save(str(directory/f"window-{width}.png"))
@@ -451,7 +623,7 @@ def check_window_sizes(w,app,directory):
 
 
 def run(w,app):
-    report={"builds":{}, "hotkey":w.hot.bound}
+    report={"builds":{}, "hotkey":"overlay" in w.keys.active}
     directory=APP_DIR/"preview"
     directory.mkdir(parents=True,exist_ok=True)
     s=w.s
@@ -672,7 +844,7 @@ def run(w,app):
     w.actions.cancel.click()
     assert s.copies["Boots1"]==saved_boots and not w.pending_gear
     report["trade_preview"]=True
-    report["trade_shortcut"]=bool(w.lot_hot and w.lot_hot.bound)
+    report["trade_shortcut"]="trade" in w.keys.active
     from PySide6.QtCore import QMimeData, QUrl
     from PySide6.QtGui import QDragEnterEvent, QDropEvent
     t=w.trade_drop
@@ -937,7 +1109,8 @@ def run(w,app):
     w.hud.options.update(scale=100,x=1,y=12)
     w.stage.setCurrentIndex(0)
     w.toggle()
-    assert not w.hud_keys and not w.hud.isVisible()
+    assert "next" not in w.keys.active and not w.hud.isVisible()
+    report["native_shortcuts"]=check_native_shortcuts(w,app,directory)
     check_window_sizes(w,app,directory)
     report["window_sizes"]=True
     report["qt_scale"]=w.devicePixelRatioF()
@@ -964,6 +1137,8 @@ def run(w,app):
             time.sleep(.01)
         assert checked()==[OK]*3
         report["refresh_ms"]=round((time.monotonic()-start)*1000)
+    native=list(w.keys.active.values())
     w.close()
+    assert not w.keys.active and not any(handle.bound for handle in native)
     report["ok"]=True
     (directory/"checks.json").write_text(json.dumps(report,indent=2),"utf8")
