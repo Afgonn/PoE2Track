@@ -190,6 +190,10 @@ def normalized_mod(line):
     clean=re.sub(r"(?<=\d) +%","%",clean)
     clean=re.sub(r"^([+-]) +(?=\d)",r"\1",clean)
     patterns=[
+        # A reverse catalogue template can end in a dangling "while". Match
+        # only the complete unconditional phrase, never strip a real condition.
+        (r"([+-]?\d+(?:\.\d+)?)% увеличение шанса критического удара",r"\1% increased Critical Hit Chance"),
+        (r"([+-]?\d+(?:\.\d+)?)% уменьшение шанса критического удара",r"\1% reduced Critical Hit Chance"),
         (r"Добавляет от (\d+) до (\d+) урона от молнии к атакам",r"Adds \1 to \2 Lightning Damage to Attacks"),
         (r"Добавляет от (\d+) до (\d+) урона от молнии",r"Adds \1 to \2 Lightning Damage"),
         (r"\+(\d+) к меткости",r"+\1 to Accuracy Rating"),

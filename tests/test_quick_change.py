@@ -2,6 +2,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
+from upgrade import advice
 
 from guide import check_find
 from model import GEAR, Entry, Source
@@ -107,6 +109,43 @@ class QuickChangeTest(unittest.TestCase):
     def test_recognized_base_without_header(self):
         q=self.compare("Rarity: Normal\nIron Greatsword\n--------\n10% increased Attack Speed")
         self.assertIn("Weapon2",q.options)
+        q=self.compare("Rarity: Normal\nHardwood Targe\n--------\n+20 to maximum Life")
+        self.assertEqual(set(q.options),{"Offhand1","Offhand2","Offhand3"})
+
+    def test_gold_ring_never_compares_to_selected_boots(self):
+        s=self.s
+        s.log=SimpleNamespace(level=(18,Source("Test","")),path="")
+        s.paste_item("Boots1",FIRST.replace("10% increased Movement Speed","+10 to maximum Life"))
+        boots=next(r for r in s.rows if r.entry.key=="Boots1")
+        ring=next(r for r in s.rows if r.entry.key=="Ring2")
+        gold="Rarity: Rare\nSample\nGold Ring\n--------\n+40 to maximum Life\n+9 to Dexterity\n+6% to Lightning Resistance"
+        for raw in (gold,"Item Class: Rings\n"+gold):
+            for selected in (boots,ring):
+                options={}
+                row,_,item,grade=check_find(raw,s.rows,selected,details=True,weapon_set=1,options=options)
+                self.assertEqual(set(options),{"Ring1","Ring2"})
+                self.assertTrue(row.entry.key.startswith("Ring"))
+                if selected is ring:self.assertIs(row,ring)
+                self.assertEqual(advice(row,None,item,grade,18).tone,"neutral")
+        with self.assertRaisesRegex(ValueError,"класс|Класс"):
+            check_find("Item Class: Boots\n"+gold,s.rows,boots,details=True,weapon_set=1,options={})
+        q=self.compare(gold)
+        q.slot="Ring2"
+        q.apply(s)
+        self.assertEqual(s.copies["Ring2"].item,"Gold Ring")
+        self.assertEqual(s.copies["Boots1"].mods,("+10 to maximum Life",))
+        q.apply(s)
+        self.assertEqual(set(s.copies),{"Boots1"})
+
+    def test_quick_write_rechecks_category(self):
+        self.s.paste_item("Boots1",FIRST)
+        before=self.cfg.read_bytes()
+        q=self.compare(SECOND)
+        for base in ("Gold Ring","Unlisted base"):
+            q.item=Entry(GEAR,"",item=base,mods=q.item.mods)
+            with self.assertRaises(ValueError):q.apply(self.s)
+            self.assertEqual(self.cfg.read_bytes(),before)
+            self.assertFalse(q.saved)
 
     def test_stale_record_cannot_apply_or_undo(self):
         q=self.compare(FIRST)

@@ -24,6 +24,15 @@ Gain Deflection Rating equal to 15% of Evasion Rating
 
 
 class ListingTests(unittest.TestCase):
+    def test_class_and_base_must_agree(self):
+        ring="Rarity: Rare\nSample\nGold Ring\n+40 to maximum Life\n~price 1 ex"
+        self.assertEqual(listing(ring,CLASSES).slot,"Ring")
+        for raw in ("Item Class: Boots\n"+ring,
+                    "Item Class: Rings\nRarity: Normal\nHardwood Targe\n+20 to maximum Life",
+                    "Item Class: Bows\nRarity: Normal\nIron Greatsword\n10% increased Attack Speed"):
+            with self.subTest(raw=raw),self.assertRaisesRegex(ValueError,"класс|Класс"):
+                listing(raw,CLASSES)
+
     def test_browser_selection(self):
         for raw in (ARMOUR,ARMOUR.replace("\n","\r\n"),ARMOUR.replace("CurtainDeath","Curtain\nDeath")):
             lot=listing(raw,CLASSES)

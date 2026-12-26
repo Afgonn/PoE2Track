@@ -8,12 +8,14 @@ from pathlib import Path
 from catalog_updates import state_dir, APP_DIR, BIN_DIR
 from catalog import ROOT, SLOTS, HAND_SETS, label
 from model import GEAR, SKILL, TREE, KINDS, OK, NEED, EXTRA, ABSENT, FIT, EARLY, UNKNOWN, Source, Snapshot, Entry, Row, compare
-from equipment import evaluate, weapon_class, OFFHAND_TYPES
+from equipment import evaluate
+from item_slots import fits_slot, item_slot
 from sources import Watch, Log, load, pob, pob_item, link_key, clipboard_item_text
-from guide import decorate, CLASSES
+from guide import decorate
 from build_profile import profile
 from build_library import canonical, file_hands, matching_update, stage_key, with_hands
 from trade import LEAGUES, valid_league
+from trade_clipboard import looks_like_listing
 
 FLASH, BLEED, DEMO = ROOT/"builds/flash.zip", ROOT/"builds/bleed.zip", ROOT/"demo.xml"
 PRESETS = {FLASH:"Flash Step Eviscerate",BLEED:"Explosive Bleed"}
@@ -87,7 +89,7 @@ class QuickChange:
         """One comparison per hand. Avoid changing the dashboard's active set."""
         profiles={}
         options={}
-        off_only=weapon_class(self.item) in OFFHAND_TYPES
+        off_only=item_slot(self.item)=="Offhand"
         for key,index in HAND_SETS.items():
             if off_only and key.startswith("Weapon"):continue
             if index not in profiles:
@@ -123,6 +125,8 @@ class QuickChange:
         if self.saved:
             session._set_item(self.slot,self.previous)
         else:
+            if not item_slot(self.item):
+                raise ValueError("Тип вещи не распознан. Укажите надетую вещь вручную в нужном слоте.")
             self.previous=session.copies.get(self.slot) or session.observed.get((GEAR,self.slot,"",0))
             session.equip_item(self.slot,self.item)
             self.saved_slot=self.slot
@@ -611,6 +615,8 @@ class Session:
         if slot not in SLOTS:raise ValueError("Выберите слот экипировки.")
         if len(text)>32000:raise ValueError("Скопируйте одну вещь через Ctrl+C.")
         text=clipboard_item_text(text)
+        if looks_like_listing(text):
+            raise ValueError("Лот можно только сравнить. После покупки скопируйте вещь из игры.")
         if not any(s.lstrip("\ufeff ").casefold().startswith(("rarity:","редкость:")) for s in text.splitlines()):
             raise ValueError("Скопируйте вещь из игры через Ctrl+C. Нет поля Rarity / Редкость.")
         item=pob_item(slot,text)
@@ -622,8 +628,8 @@ class Session:
             raise ValueError("Скопируйте вещь целиком и проверьте слот.")
         if "gem" in item.item_class or "камн" in item.item_class or "gem" in item.rarity or "камень" in item.rarity:
             raise ValueError("Скопирован камень. Для этого слота скопируйте надетую вещь через Ctrl+C.")
-        match=next((k for k,variants in CLASSES.items() if item.item_class.replace("-"," ") in variants),None)
-        if match and not slot.startswith(match) and not (match=="Weapon" and slot.startswith("Offhand")):
+        match=item_slot(item)
+        if match and not fits_slot(match,slot):
             raise ValueError("Тип вещи не соответствует слоту. Выберите подходящий слот.")
         self._set_item(slot,replace(item,key=slot,source=now("Буфер · вручную")))
 

@@ -9,12 +9,18 @@ from modifiers import normalized_mod, TERMS
 
 NUMBER=re.compile(r"[-+]?\d+(?:\.\d+)?")
 RU_KEYS={v.casefold():k for k,v in TERMS.items()}
+# Both planner spellings share one Russian label. Trade uses the shorter key.
+STAT_ALIASES={
+    f"#% {direction} armour and evasion rating":f"#% {direction} armour and evasion"
+    for direction in ("increased","reduced")
+}
 
 @lru_cache(maxsize=8192)
 def stat(text):
     text=normalized_mod(re.sub(r"\{[^}]*\}", "", text).strip()).casefold()
     key=" ".join(NUMBER.sub("#",text).split())
-    return RU_KEYS.get(key,key),tuple(float(n) for n in NUMBER.findall(text))
+    key=RU_KEYS.get(key,key)
+    return STAT_ALIASES.get(key,key),tuple(float(n) for n in NUMBER.findall(text))
 
 @lru_cache(maxsize=8192)
 def target_stat(text):
@@ -184,10 +190,15 @@ def profile(stage,level=None,stages=(),choice="",weapon_set=None):
         counts.update({e.unique.casefold() for e in other.entries if e.kind==GEAR and e.unique})
     return Profile(main,basis,choices,frozenset(tags),dict(nodes),repeats,defence,confidence,dict(counts),len(stages) or 1)
 
+BENEFICIAL_REDUCTIONS=frozenset({
+    "#% reduced attribute requirements","#% reduced flask charges used",
+    "#% reduced charges per use","#% reduced charm charges used",
+})
+
+
 def priority(slot,key,p):
     """Return a traceable priority for a positive target modifier."""
-    if key not in TERMS or ("reduced " in key and key not in {
-        "#% reduced attribute requirements","#% reduced flask charges used","#% reduced charges per use","#% reduced charm charges used"}):
+    if key not in TERMS or ("reduced " in key and key not in BENEFICIAL_REDUCTIONS):
         return 0,"Нет надёжного правила сравнения"
     if not p:return 2,"Без данных об этапе"
     if any(x in key for x in ("rarity of items","light radius","thorns damage")):

@@ -12,6 +12,15 @@ SWORD=(Path(__file__).parent/"fixtures/items_ru.txt").read_text("utf8").split("\
 
 
 class WeaponSets(unittest.TestCase):
+    def test_explicit_offhand_for_recognized_sword(self):
+        s=Session(None)
+        s.select_build(FLASH)
+        s.paste_item("Offhand2",SWORD)
+        selected=next(r for r in s.rows if r.entry.key=="Offhand2")
+        raw="Rarity: Normal\nIron Greatsword\n10% increased Attack Speed"
+        row,_=check_find(raw,s.rows,selected,weapon_set=2,options={})
+        self.assertEqual(row.entry.key,"Offhand2")
+
     def test_isolated_weapon_baselines_after_reopening(self):
         with TemporaryDirectory() as tmp:
             cfg=Path(tmp)/"local.json"

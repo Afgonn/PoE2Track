@@ -61,6 +61,34 @@ class SavedEquipment(unittest.TestCase):
         s.snapshot()
         self.assertEqual(set(Session(self.cfg).copies),{"Boots1"})
 
+    def test_category_mismatch_never_replaces_saved_item(self):
+        self.s.paste_item("Boots1",BOOTS)
+        before=self.cfg.read_bytes()
+        copies=self.s.copies.copy()
+        ring="Rarity: Rare\nSample\nGold Ring\n--------\n+40 to maximum Life"
+        for slot,raw in (("Boots1",ring),("Boots1","Item Class: Boots\n"+ring),
+                         ("Ring1","Item Class: Boots\n"+ring),("Ring2",BOOTS.split("\n",1)[1]),
+                         ("Weapon1","Rarity: Normal\nHardwood Targe\n+20 to maximum Life"),
+                         ("Boots1","Rarity: Magic\nFine Gold Ring of Health\n+20 to maximum Life")):
+            with self.subTest(slot=slot,raw=raw):
+                with self.assertRaises(ValueError):self.s.paste_item(slot,raw)
+                self.assertEqual(self.s.copies,copies)
+                self.assertEqual(self.cfg.read_bytes(),before)
+                self.assertEqual(Session(self.cfg).copies,copies)
+        self.s.paste_item("Ring2",ring)
+        self.s.paste_item("Boots1","Rarity: Normal\nUnlisted base\n+5 to Dexterity")
+        restored=Session(self.cfg)
+        self.assertEqual(restored.copies["Ring2"].item,"Gold Ring")
+        self.assertEqual(restored.copies["Boots1"].item,"Unlisted base")
+
+    def test_manual_slot_rejects_listing_and_headerless_shield(self):
+        self.s.paste_item("Boots1",BOOTS)
+        before=self.cfg.read_bytes()
+        for raw in (BOOTS+"\nNote: ~price 1 divine","Rarity: Normal\nShield\n+10 to maximum Life"):
+            with self.subTest(raw=raw),self.assertRaises(ValueError):
+                self.s.paste_item("Boots1",raw)
+        self.assertEqual(self.cfg.read_bytes(),before)
+
     def test_scan_is_partial_full_copy_wins(self):
         s=self.s
         s.paste_item("Boots1",BOOTS)

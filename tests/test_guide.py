@@ -6,8 +6,32 @@ from guide import check_find,save_stage,PLAN,NEW,REVISED
 from model import GEAR,SKILL,TREE,EARLY
 from session import FLASH, Session,PRESETS,DEMO
 from sources import load
+from upgrade import advice
 
 class Beginner(unittest.TestCase):
+    def test_legacy_ring_in_boots_slot_cannot_authorize_replacement(self):
+        s=Session(None)
+        s.select_build(FLASH)
+        s.paste_item("Boots1","Rarity: Normal\nMail Sabatons\n+10 to maximum Life")
+        # Simulate the old manual-write bug without touching a user profile.
+        s.copies["Boots1"].item="Gold Ring"
+        s.rebuild()
+        raw="Rarity: Normal\nMail Sabatons\n+40 to maximum Life\n15% increased Movement Speed"
+        row,_,item,grade=check_find(raw,s.rows,details=True)
+        self.assertEqual(advice(row,s.copies["Boots1"],item,grade,12).tone,"caution")
+
+    def test_unclassified_item_is_preview_only(self):
+        s=Session(None)
+        s.select_build(FLASH)
+        s.paste_item("Boots1","Item Class: Boots\nRarity: Normal\nMail Sabatons\n+10 to maximum Life")
+        boots=next(r for r in s.rows if r.entry.key=="Boots1")
+        raw="Rarity: Normal\nUnlisted base\n+40 to maximum Life\n15% increased Movement Speed"
+        options={}
+        row,message,item,grade=check_find(raw,s.rows,boots,details=True,weapon_set=1,options=options)
+        self.assertFalse(options)
+        self.assertIn("слот",message.lower())
+        self.assertEqual(advice(row,s.copies["Boots1"],item,grade,12).tone,"caution")
+
     def test_planner_files(self):
         with tempfile.TemporaryDirectory() as folder:
             for path in PRESETS:

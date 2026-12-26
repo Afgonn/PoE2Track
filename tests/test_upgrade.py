@@ -8,6 +8,67 @@ from upgrade import advice
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_signed_resistance_and_life_penalty(self):
+        plan=Entry(GEAR,"Belt1",mods=("+40 to maximum Life",))
+        for template in ("-{}% to Fire Resistance","{}% reduced maximum Life"):
+            for start,end in ((0,15),(10,15),(15,10),(15,0),(15,15)):
+                with self.subTest(template=template,start=start,end=end):
+                    def item(life,penalty):
+                        extra=(template.format(penalty),) if penalty else ()
+                        return replace(plan,mods=(f"+{life} to maximum Life",*extra))
+                    result=self.compare(item(20,start),item(40,end),plan=plan)
+                    self.assertEqual(result.tone,"caution" if end>start else "better")
+                    changes=[x for x in result.changes if "20 → 40" not in x]
+                    if start==end:
+                        self.assertFalse(changes)
+                    else:
+                        self.assertTrue(changes[0].startswith("↓" if end>start else "↑"))
+                    if not start and "Fire" in template:
+                        self.assertIn("↓  нет → -15%  сопротивление огню",result.changes)
+
+    def test_flask_penalty_does_not_change_score(self):
+        charge="23% increased maximum Charges"
+        reduced="50% reduced Amount Recovered"
+        plan=Entry(GEAR,"Flask2",mods=(charge,reduced))
+        old=replace(plan,mods=("20% increased maximum Charges",))
+        self.assertEqual((evaluate(plan,old).score,evaluate(plan,plan).score),(87,100))
+        for start,end in ((0,50),(20,50),(50,20),(50,0)):
+            def with_loss(item,n):
+                return replace(item,mods=item.mods[:1]+((f"{n}% reduced Amount Recovered",) if n else ()))
+            result=self.compare(with_loss(old,start),with_loss(plan,end),plan=plan)
+            self.assertEqual(result.tone,"caution" if end>start else "better")
+            self.assertTrue(any(x.startswith("↓" if end>start else "↑") and "восстановления" in x
+                                for x in result.changes))
+
+    def test_reduced_requirements_and_charges_are_benefits(self):
+        for key in ("Attribute Requirements","Charges per use","Flask Charges used","Charm Charges used"):
+            directions=("reduced",) if key=="Charm Charges used" else ("reduced","increased")
+            for direction in directions:
+                for start,end in ((0,10),(10,20),(20,10),(10,0)):
+                    def with_stat(item,n):
+                        mod=(f"{n}% {direction} {key}",) if n else ()
+                        return replace(item,mods=item.mods+mod)
+                    result=self.compare(with_stat(self.old,start),with_stat(self.new,end))
+                    beneficial=(end>start)==(direction=="reduced")
+                    line, = [x for x in result.changes if "требований" in x or "расхода" in x]
+                    self.assertTrue(line.startswith("↑" if beneficial else "↓"),line)
+                    if direction=="increased" and end>start:
+                        self.assertEqual(result.tone,"caution")
+
+    def test_cross_zero_and_mixed_rolls(self):
+        old=replace(self.old,mods=self.old.mods+("+5% to Fire Resistance","Adds 2 to 10 Fire Damage"))
+        new=replace(self.new,mods=self.new.mods+("-5% to Fire Resistance","Adds 4 to 8 Fire Damage"))
+        result=self.compare(old,new)
+        self.assertIn("↓  5% → -5%  сопротивление огню",result.changes)
+        self.assertTrue(any(x.startswith("↕") for x in result.changes))
+        self.assertIn("↑  -5% → 5%  сопротивление огню",self.compare(new,old).changes)
+
+    def test_minion_life_loss_names_owner(self):
+        old=replace(self.old,mods=self.old.mods+("Minions have 20% increased maximum Life",))
+        result=self.compare(old,self.new)
+        self.assertEqual(result.tone,"caution")
+        self.assertIn("приспешник",result.reason)
+
     def setUp(self):
         self.plan = Entry(GEAR,"Boots1",mods=("15% increased Movement Speed","+40 to maximum Life"))
         self.old = Entry(GEAR,"Boots1",mods=("10% increased Movement Speed","+21 to maximum Life"))
