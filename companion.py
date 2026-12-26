@@ -70,6 +70,18 @@ def passive_effects(entry):
     return [from_en(x) or russian(x) for x in map(plain_stat,stats)]
 
 
+def node_positions(rows):
+    # Number each weapon set in plan order, before applying search or status filters.
+    counts={}
+    positions={}
+    for row in rows:
+        if row.entry.kind!=TREE or row.outside:continue
+        group=row.entry.weapon
+        counts[group]=counts.get(group,0)+1
+        positions[row.requirement]=counts[group]
+    return positions,counts
+
+
 def short_source(source):
     if not source:return "не проверено"
     return source.name.replace("Скриншот • клавиша","Скриншот").replace("Скриншот • импорт","Импорт")+"  "+source.time
@@ -323,8 +335,9 @@ class Hud(QWidget):
                 detail=f"Поддержки   {sum(v.state==OK for v in supports)} из {len(supports)}" if any(v.origin for v in supports) else f"Поддержки по плану   ·   {len(supports)}"
                 if mini:detail=next((names(v.entry)[0] for v in supports if v.state not in (EARLY,OK)),detail)
             if not mini and e.kind==TREE:
-                branch=[v for v in s.rows if v.entry.kind==TREE and not v.outside and v.entry.weapon==e.weapon]
-                detail=f"Узел {branch.index(r)+1} из {len(branch)}  ·  центр схемы" if r in branch else "Центр схемы"
+                positions,counts=node_positions(s.rows)
+                n=positions.get(r.requirement)
+                detail=f"Узел {n} из {counts[e.weapon]}  ·  центр схемы" if n else "Центр схемы"
             write(p,82,y+46,289,19,detail,GOLD,13)
             if not mini:
                 y+=78

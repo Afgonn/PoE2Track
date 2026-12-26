@@ -133,6 +133,47 @@ def check_mini(w,directory):
     hud.focus(None)
 
 
+def check_node_identity(w,app,directory):
+    from companion import passive_effects
+    w.switch(TREE)
+    w.weapon.setCurrentIndex(1)
+    w.tree_list.setCurrentRow(3)
+    target=w.rows[3]
+    assert w.map.pick is target and "№4" in w.tree_list.currentItem().text()
+    w.search.setText(target.entry.key)
+    assert w.pick.requirement==target.requirement and "№4" in w.tree_list.currentItem().text()
+    w.search.clear()
+    w.page_fx.clear()
+    w.map.camera.reset()
+    w.map.focus(w.pick)
+    app.processEvents()
+    assert w.grab().save(str(directory/"fourth-map.png"))
+    editor=w.editor
+    for panel in (editor,w.hud):panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.pin_card()
+    w.toggle_editor()
+    assert editor.items.currentRow()==3
+    for i in (2,3):
+        editor.items.setCurrentRow(i)
+        row=editor.rows[i]
+        assert row.requirement==w.rows[i].requirement
+        detail=editor.detail.toPlainText()
+        assert f"№{i+1}" in detail and row.entry.context in detail and passive_effects(row.entry)[0] in detail
+    assert editor.grab().save(str(directory/"fourth-node.png"))
+    before={r.entry.identity:r.override for r in editor.rows}
+    for status in (OK,None):
+        editor.buttons[status].click()
+        expected=dict(before)
+        expected[target.entry.identity]=status
+        assert {r.entry.identity:r.override for r in editor.rows}==expected
+        assert editor.rows[editor.items.currentRow()].requirement==target.requirement
+    w.toggle_editor()
+    w.toggle()
+    w.hud.focus(None)
+    w.weapon.setCurrentIndex(0)
+    w.switch(SKILL)
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -195,6 +236,8 @@ def run(w,app):
     w.stage.setCurrentIndex(2)
     app.processEvents()
     check_mini(w,directory)
+    check_node_identity(w,app,directory)
+    report["node_identity"]=True
     report["mini_effect"]=True
     assert s.inherited==2
     assert {r.entry.key:r.state for r in w.rows if r.automatic}=={"SkillGemBloodiedBlade":OK,"SupportGemMartialTempo":NEED}

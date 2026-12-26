@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QFrame,QPushButton,QL
     QVBoxLayout,QHBoxLayout,QScrollArea,QStackedWidget,QTextBrowser,QFileDialog,QInputDialog,
     QDialog,QMessageBox,QListWidget,QListWidgetItem,QSizePolicy,QStyleFactory,QMenu,QSlider,QProgressBar,QCheckBox)
 from companion import title as target_title, caption as target_caption, status as target_status
-from companion import settings as hud_settings, Hud,SECTIONS,LIMITS,DEFAULTS,plain_stat
+from companion import settings as hud_settings, Hud,SECTIONS,LIMITS,DEFAULTS,plain_stat,node_positions,passive_effects
 from catalog import ROOT, HASH, SLOTS, label, in_set, HAND_SETS
 from model import SKILL,GEAR,TREE,KINDS,OK,NEED,EXTRA,EARLY,UNKNOWN,ABSENT,FIT
 from equipment import PRIORITY
@@ -176,8 +176,10 @@ class ProgressOverlay(QFrame):
         self.items.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.items.setStyleSheet("QListWidget::item:selected {background:#403323;border:1px solid #b5734c;}")
         box.addWidget(self.items,1)
-        self.detail=text("",13,GOLD,False,True)
-        self.detail.setFixedHeight(45)
+        self.detail=QTextBrowser()
+        self.detail.setStyleSheet("color:"+GOLD+";font-size:13px;border:none;background:transparent")
+        self.detail.document().setDocumentMargin(0)
+        self.detail.setFixedHeight(52)
         box.addWidget(self.detail)
         bar=layout(h=True)
         box.addLayout(bar)
@@ -215,12 +217,14 @@ class ProgressOverlay(QFrame):
                    and (kind!=GEAR or in_set(r.entry.key,s.weapon_set))]
         done=sum(r.state in (OK,FIT) for r in self.rows)
         self.stage.setText(f"{done} / {len(self.rows)}    ·    "+self.stage.fontMetrics().elidedText(s.stage_label(s.stage),Qt.TextElideMode.ElideRight,self.width()-150))
+        self.positions,_=node_positions(s.rows) if kind==TREE else ({},{})
         index=0
         with QSignalBlocker(self.items):
             self.items.clear()
             for i,r in enumerate(self.rows):
                 if r.requirement==focus:index=i
                 name=target_title(r)
+                if kind==TREE:name=f"№{self.positions[r.requirement]}  ·  {name}"
                 item=QListWidgetItem(QIcon(self.owner.art.icon(r.entry)),SYMBOL[r.state]+"  "+target_status(r)+"   ·   "+name+"\n"+target_caption(r))
                 item.setForeground(QColor(COLORS.get(r.state,WHITE)))
                 item.setToolTip(name+"   ·   "+r.entry.context)
@@ -232,7 +236,11 @@ class ProgressOverlay(QFrame):
 
     def selected(self,i):
         row=self.rows[i] if 0<=i<len(self.rows) else None
-        self.detail.setText((target_title(row)+"  ·  "+target_status(row)+"\n"+target_caption(row)) if row else "В этом разделе пока нет целей")
+        if row and row.entry.kind==TREE:
+            heading=f"№{self.positions[row.requirement]}  ·  {row.entry.context}  ·  {target_status(row)}"
+            self.detail.setPlainText("\n".join([heading,*passive_effects(row.entry)]))
+        else:
+            self.detail.setPlainText((target_title(row)+"  ·  "+target_status(row)+"\n"+target_caption(row)) if row else "В этом разделе пока нет целей")
         for value,b in self.buttons.items():
             b.setEnabled(bool(row))
             b.setChecked(bool(row and row.override==value))
@@ -614,6 +622,7 @@ class Window(QWidget):
         self.tree_list=QListWidget()
         self.tree_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree_list.setIconSize(QSize(26,26))
+        self.tree_list.setStyleSheet("QListWidget::item:selected {background:#403323;border:1px solid #e4c28a;}")
         self.tree_list.currentRowChanged.connect(self.from_list)
         for widget in (self.board,self.map,self.tree_list.viewport()):
             widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -949,8 +958,11 @@ class Window(QWidget):
             self.map.set_rows(self.rows,row,s.goal.path in PRESETS or "duelist" in s.build.name.lower())
             with QSignalBlocker(self.tree_list):
                 self.tree_list.clear()
+                positions,_=node_positions(s.rows)
                 for r in self.rows:
-                    it=QListWidgetItem(QIcon(self.art.icon(r.entry)),SYMBOL[r.state]+(" ✎ " if r.automatic else "  ")+names(r.entry)[0]+"  ·  "+r.entry.context)
+                    n=positions.get(r.requirement)
+                    prefix=(f"№{n}  ·  " if n else "")+r.entry.context
+                    it=QListWidgetItem(QIcon(self.art.icon(r.entry)),SYMBOL[r.state]+(" ✎ " if r.automatic else "  ")+prefix+"  ·  "+names(r.entry)[0])
                     it.setForeground(QColor(COLORS[r.state]))
                     it.setToolTip(r.entry.title+"  ·  "+r.state)
                     self.tree_list.addItem(it)
