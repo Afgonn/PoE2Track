@@ -4,9 +4,12 @@ import unittest
 from equipment import evaluate
 from build_profile import profile
 from session import FLASH, Session,PRESETS
-from model import GEAR,Entry,OK,NEED,FIT,UNKNOWN,EARLY,Source
+from model import GEAR,Entry,OK,NEED,FIT,UNKNOWN,EARLY,Source,Snapshot,compare
 from sources import load,pob_item
 from guide import check_find
+from catalog import HAND_SETS
+from modifiers import russian
+from upgrade import advice
 
 BOOTS="""Класс предмета: Сапоги
 Редкость: Редкий
@@ -16,6 +19,34 @@ BOOTS="""Класс предмета: Сапоги
 12% увеличение скорости передвижения
 +36 к максимуму здоровья
 +6% к сопротивлению молнии"""
+
+class StageTranslations(unittest.TestCase):
+    def test_same_item_across_languages(self):
+        checked=0
+        failures=[]
+        for path in PRESETS:
+            stages=load(path)
+            self.assertEqual(len(stages),9)
+            for stage in stages:
+                for goal in stage.entries:
+                    if goal.kind!=GEAR or goal.unique or not goal.mods:
+                        continue
+                    checked+=1
+                    level=max(1,goal.start)
+                    guide=profile(stage,level,stages,weapon_set=HAND_SETS.get(goal.key,1))
+                    ru=replace(goal,mods=tuple(russian(m) for m in goal.mods))
+                    for old,new in ((goal,ru),(ru,goal)):
+                        hero=Snapshot("Hero",Source("Test",""),level=level)
+                        hero.add(old)
+                        row=next(r for r in compare(hero,stage,guide) if r.entry is goal)
+                        grade=evaluate(goal,new,row.rating.guide)
+                        result=advice(row,old,new,grade,level)
+                        if (row.rating.score!=100 or grade.score!=100 or result.changes
+                                or result.tone in ("better","worse")):
+                            failures.append((stage.name,goal.key,row.rating.score,grade.score,result))
+        self.assertEqual(checked,208)
+        self.assertEqual(len(failures),0,failures[:1])
+
 
 class EquipmentTest(unittest.TestCase):
     def setUp(self):

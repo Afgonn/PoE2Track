@@ -21,6 +21,21 @@ def unpack(link):
 
 
 class TradeTest(unittest.TestCase):
+    def test_armour_and_critical_chance_ids(self):
+        for key,stat_id,lines in (
+            ("Helm1","explicit.stat_2451402625",("27% increased Armour and Evasion",
+                "27% increased Armour and Evasion Rating","27% увеличение брони и уклонения")),
+            ("Helm1","explicit.stat_587431675",("10% increased Critical Hit Chance",
+                "10% увеличение шанса критического удара")),
+            ("Weapon1","explicit.stat_2375316951",("10% increased Critical Hit Chance",
+                "10% увеличение шанса критического удара")),
+        ):
+            for line in lines:
+                goal=Entry(GEAR,key,item="Arced Blade" if key=="Weapon1" else "",mods=(line,))
+                self.assertEqual([f.id for f in search(goal).filters],[stat_id],line)
+        conditional=Entry(GEAR,"Helm1",mods=("10% increased Critical Hit Chance while on Full Life",))
+        self.assertFalse(search(conditional).filters)
+
     @classmethod
     def setUpClass(cls):
         cls.goals = {e.key:e for e in load(FLASH)[1].entries if e.kind==GEAR}

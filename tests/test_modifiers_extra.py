@@ -5,6 +5,16 @@ from modifiers import TERMS, russian
 
 
 class ExtraAffixes(unittest.TestCase):
+    def test_defence_and_crit_aliases_keep_real_conditions(self):
+        for en,ru in (("increased","увеличение"),("reduced","уменьшение")):
+            armour=stat(f"27% {en} Armour and Evasion")
+            crit=stat(f"10% {en} Critical Hit Chance")
+            self.assertEqual(stat(f"27% {en} Armour and Evasion Rating"),armour)
+            self.assertEqual(stat(f"27(20-30)% {ru} брони и уклонения"),armour)
+            self.assertEqual(stat(f"10(8-12)% {ru} шанса критического удара"),crit)
+            self.assertNotEqual(stat(f"10% {en} Critical Hit Chance while on Full Life"),crit)
+            self.assertNotEqual(stat(f"10% {ru} шанса критического удара при полном здоровье"),crit)
+
     def test_build_and_clipboard_have_same_key_and_rolls(self):
         examples = [
             ("+3 to Level of all Spell Skills", "+3 к уровню всех камней умений чар"),

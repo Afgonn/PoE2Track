@@ -9,12 +9,18 @@ from modifiers import normalized_mod, TERMS
 
 NUMBER=re.compile(r"[-+]?\d+(?:\.\d+)?")
 RU_KEYS={v.casefold():k for k,v in TERMS.items()}
+# Both planner spellings share one Russian label. Trade uses the shorter key.
+STAT_ALIASES={
+    f"#% {direction} armour and evasion rating":f"#% {direction} armour and evasion"
+    for direction in ("increased","reduced")
+}
 
 @lru_cache(maxsize=8192)
 def stat(text):
     text=normalized_mod(re.sub(r"\{[^}]*\}", "", text).strip()).casefold()
     key=" ".join(NUMBER.sub("#",text).split())
-    return RU_KEYS.get(key,key),tuple(float(n) for n in NUMBER.findall(text))
+    key=RU_KEYS.get(key,key)
+    return STAT_ALIASES.get(key,key),tuple(float(n) for n in NUMBER.findall(text))
 
 @lru_cache(maxsize=8192)
 def target_stat(text):
