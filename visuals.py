@@ -205,7 +205,7 @@ class Board(QWidget):
         self.pulse=Transition(self,215)
         self.effects=(self.reveal,self.highlight,self.pulse)
         self.page=None
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(380)
 
     def set_motion(self,enabled):
         for effect in self.effects:effect.set_enabled(enabled)

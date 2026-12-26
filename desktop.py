@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QFrame,QPushButton,QL
     QVBoxLayout,QHBoxLayout,QScrollArea,QStackedWidget,QTextBrowser,QFileDialog,QInputDialog,
     QDialog,QMessageBox,QListWidget,QListWidgetItem,QSizePolicy,QStyleFactory,QMenu,QSlider,QProgressBar,QCheckBox)
 from companion import title as target_title, caption as target_caption, status as target_status
-from companion import settings as hud_settings, Hud,SECTIONS,LIMITS,DEFAULTS,plain_stat
+from companion import settings as hud_settings, Hud,SECTIONS,LIMITS,DEFAULTS,plain_stat,node_positions,passive_effects
 from catalog import ROOT, HASH, SLOTS, label, in_set, HAND_SETS
 from model import SKILL,GEAR,TREE,KINDS,OK,NEED,EXTRA,EARLY,UNKNOWN,ABSENT,FIT
 from equipment import PRIORITY
@@ -176,8 +176,10 @@ class ProgressOverlay(QFrame):
         self.items.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.items.setStyleSheet("QListWidget::item:selected {background:#403323;border:1px solid #b5734c;}")
         box.addWidget(self.items,1)
-        self.detail=text("",13,GOLD,False,True)
-        self.detail.setFixedHeight(45)
+        self.detail=QTextBrowser()
+        self.detail.setStyleSheet("color:"+GOLD+";font-size:13px;border:none;background:transparent")
+        self.detail.document().setDocumentMargin(0)
+        self.detail.setFixedHeight(52)
         box.addWidget(self.detail)
         bar=layout(h=True)
         box.addLayout(bar)
@@ -215,12 +217,14 @@ class ProgressOverlay(QFrame):
                    and (kind!=GEAR or in_set(r.entry.key,s.weapon_set))]
         done=sum(r.state in (OK,FIT) for r in self.rows)
         self.stage.setText(f"{done} / {len(self.rows)}    ·    "+self.stage.fontMetrics().elidedText(s.stage_label(s.stage),Qt.TextElideMode.ElideRight,self.width()-150))
+        self.positions,_=node_positions(s.rows) if kind==TREE else ({},{})
         index=0
         with QSignalBlocker(self.items):
             self.items.clear()
             for i,r in enumerate(self.rows):
                 if r.requirement==focus:index=i
                 name=target_title(r)
+                if kind==TREE:name=f"№{self.positions[r.requirement]}  ·  {name}"
                 item=QListWidgetItem(QIcon(self.owner.art.icon(r.entry)),SYMBOL[r.state]+"  "+target_status(r)+"   ·   "+name+"\n"+target_caption(r))
                 item.setForeground(QColor(COLORS.get(r.state,WHITE)))
                 item.setToolTip(name+"   ·   "+r.entry.context)
@@ -232,7 +236,11 @@ class ProgressOverlay(QFrame):
 
     def selected(self,i):
         row=self.rows[i] if 0<=i<len(self.rows) else None
-        self.detail.setText((target_title(row)+"  ·  "+target_status(row)+"\n"+target_caption(row)) if row else "В этом разделе пока нет целей")
+        if row and row.entry.kind==TREE:
+            heading=f"№{self.positions[row.requirement]}  ·  {row.entry.context}  ·  {target_status(row)}"
+            self.detail.setPlainText("\n".join([heading,*passive_effects(row.entry)]))
+        else:
+            self.detail.setPlainText((target_title(row)+"  ·  "+target_status(row)+"\n"+target_caption(row)) if row else "В этом разделе пока нет целей")
         for value,b in self.buttons.items():
             b.setEnabled(bool(row))
             b.setChecked(bool(row and row.override==value))
@@ -264,7 +272,7 @@ class Window(QWidget):
         self.setObjectName("app")
         self.setWindowTitle("PoE2Track "+releases.VERSION+"  ·  Сравнение билда")
         geo=QApplication.primaryScreen().availableGeometry()
-        self.setMinimumSize(min(995,geo.width()-45),min(640,geo.height()-60))
+        self.setMinimumSize(min(915,geo.width()-45),min(456,geo.height()-60))
         self.resize(min(1440,geo.width()-45),min(900,geo.height()-60))
         self.hud=Hud(self.art,self.s.hud_options)
         self.hud_keys=[]
@@ -287,6 +295,10 @@ class Window(QWidget):
         self.timeout=QTimer(self)
         self.timeout.setSingleShot(True)
         self.timeout.timeout.connect(self.dismiss_result)
+        self.operation_error=False
+        self.undo_clock=QTimer(self)
+        self.undo_clock.setInterval(200)
+        self.undo_clock.timeout.connect(self.update_undo_time)
         self.find_card=ComparisonCard()
         self.pending_gear=self.equip_hot=None
         self.actions=LootActions()
@@ -294,6 +306,9 @@ class Window(QWidget):
         self.trade_drop.dropped.connect(self.drop_listing)
         self.trade_drop.compare.clicked.connect(self.check_listing)
         self.trade_drop.help.clicked.connect(self.extension_help)
+        self.actions.more.clicked.connect(lambda:self.comparison_page(0))
+        self.actions.previous.clicked.connect(lambda:self.comparison_page(-1))
+        self.actions.next_page.clicked.connect(lambda:self.comparison_page(1))
         self.actions.hover.connect(self.hover_actions)
         self.actions.choose.connect(self.choose_slot)
         self.actions.commit.connect(self.card_action)
@@ -351,17 +366,7 @@ class Window(QWidget):
         fade.start()
 
     def build_ui(self):
-        # A small logical desktop at high DPI still needs access to footer actions.
-        self.workspace=self
-        if self.minimumHeight()<640 or self.minimumWidth()<995:
-            frame=QScrollArea()
-            frame.setWidgetResizable(True)
-            self.workspace=QWidget()
-            self.workspace.setObjectName("app")
-            self.workspace.setMinimumSize(920,640)
-            frame.setWidget(self.workspace)
-            layout(self).addWidget(frame)
-        shell=layout(self.workspace,h=True,gap=0)
+        shell=layout(self,h=True,gap=0)
         self.rail=QFrame()
         self.rail.setObjectName("rail")
         rail=layout(self.rail,gap=0)
@@ -408,9 +413,6 @@ class Window(QWidget):
         self.export_btn=link("Подсказки в игре",self.export_stage,"book")
         self.toggle_btn=link("Оверлей",self.toggle,"overlay")
         self.toggle_btn.setCheckable(True)
-        self.toggle_btn.setToolTip("Показать или скрыть   ·   Ctrl+Alt+F8\nОтметить прогресс   ·   Ctrl+Alt+F10")
-        if not self.hot.bound:
-            self.toggle_btn.setToolTip("Глобальная клавиша занята. Используйте кнопку.")
         self.catalog_btn=link("Базы данных",self.catalog_dialog,"data")
         self.catalog_btn.setToolTip("Дерево пассивок и свойства экипировки")
         self.settings_btn=link("Настройки",self.overlay_options,"settings")
@@ -419,11 +421,11 @@ class Window(QWidget):
         rule()
         footer=layout(gap=0)
         rail.addLayout(footer)
-        footer.addWidget(button("Журнал игры",self.events,"flat"))
-        footer.addWidget(button("Как пользоваться",self.help,"flat"))
         self.release_btn=button("",self.release_dialog,"flat")
         self.release_btn.setToolTip("Обновления программы через GitHub Releases")
-        footer.addWidget(self.release_btn)
+        self.footer_actions=[button("Журнал игры",self.events,"flat"),
+                             button("Как пользоваться",self.help,"flat"),self.release_btn]
+        for action in self.footer_actions:footer.addWidget(action)
         self.release_label()
         rail.addSpacing(8)
         self.dashboard=QWidget()
@@ -436,11 +438,10 @@ class Window(QWidget):
         mast.setObjectName("mast")
         root.addWidget(mast)
         head=layout(mast,h=True,gap=14)
-        head.setContentsMargins(22,12,22,12)
+        self.head=head
         goal=layout(gap=5)
         head.addLayout(goal,1)
         self.title=text()
-        self.title.setStyleSheet("font:29px Constantia;color:#f4ead7")
         goal.addWidget(self.title)
         phases=layout(h=True,gap=8)
         goal.addLayout(phases)
@@ -561,13 +562,13 @@ class Window(QWidget):
         self.pin_btn.setToolTip("Зона закреплённой цели не перехватывает мышь. Нажмите повторно для снятия.")
         side.addWidget(self.pin_btn)
         desc=layout(h=True,gap=10)
+        self.description=desc
         right.addLayout(desc)
         self.picture=QLabel()
         desc.addWidget(self.picture)
         title=layout(gap=2)
         desc.addLayout(title,1)
         self.subject=text("",17,WHITE,True,True)
-        self.subject.setStyleSheet("font:23px Constantia;color:#ffda87;")
         self.alt=text("",13,GRAY,False,True)
         title.addWidget(self.subject)
         title.addWidget(self.alt)
@@ -609,11 +610,14 @@ class Window(QWidget):
         self.details.anchorClicked.connect(self.toggle_details)
         self.details.setOpenLinks(False)
         self.details.setOpenExternalLinks(False)
-        self.details.setMinimumWidth(0)
+        self.details.setMinimumSize(0,48)
+        self.details.horizontalScrollBar().rangeChanged.connect(self.details_overflow)
         right.insertWidget(5,self.details,1)
         self.tree_list=QListWidget()
+        self.tree_list.setMinimumHeight(48)
         self.tree_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree_list.setIconSize(QSize(26,26))
+        self.tree_list.setStyleSheet("QListWidget::item:selected {background:#403323;border:1px solid #e4c28a;}")
         self.tree_list.currentRowChanged.connect(self.from_list)
         for widget in (self.board,self.map,self.tree_list.viewport()):
             widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -648,8 +652,14 @@ class Window(QWidget):
                 self.s.gear_list=not ledger
                 QMessageBox.warning(self,"Не удалось сохранить вид",str(exc))
         self.filter()
+        self.reveal_pick()
+
+    def reveal_pick(self):
+        if self.kind==TREE or not self.pick:return
         rect=next((rect for rect,r in self.board.hit if r is self.pick),None)
-        if rect:self.scroll.ensureVisible(int(rect.center().x()),int(rect.center().y()))
+        if rect:
+            margin=min(self.scroll.viewport().height()//2,round(rect.height()/2)+3)
+            self.scroll.ensureVisible(round(rect.center().x()),round(rect.center().y()),0,margin)
 
     def welcome_ui(self):
         page=layout(self.landing)
@@ -702,6 +712,7 @@ class Window(QWidget):
         self.landing.setVisible(s.empty)
         self.saved_builds.setVisible(bool(s.books))
         self.toggle_btn.setEnabled(not s.empty)
+        self.overlay_hint()
         self.start_error.setText(s.initial_error or s.problem)
         self.start_error.setVisible(bool(self.start_error.text()))
         self.export_btn.setVisible(bool(s.build.planner_bytes))
@@ -764,28 +775,44 @@ class Window(QWidget):
     def resize_panels(self):
         narrow=self.width()<1170
         low=self.height()<800
+        compact=self.height()<640
+        changed=getattr(self,"compact",compact)!=compact
+        self.compact=compact
+        self.head.setContentsMargins(*((10,4,10,4) if compact else (22,12,22,12)))
+        self.title.setStyleSheet("font:"+("23" if compact else "29")+"px Constantia;color:#f4ead7")
+        self.map.setMinimumHeight(140 if compact else 260)
+        self.subject.setStyleSheet("font:"+("18" if compact else "23")+"px Constantia;color:#ffda87;")
+        for label in (self.subject,self.alt):
+            label.setWordWrap(not compact)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+        self.provenance.setVisible(not compact)
         width=max(176,min(264,round(self.width()*.184)))
         self.rail.setFixedWidth(width)
         self.clip.setStyleSheet("" if narrow else "font-size:15px;padding:8px 14px;")
         self.brand.setStyleSheet("font:bold "+("18" if width<222 else "23")+"px Georgia;color:#e4c28a")
-        self.brand.setFixedHeight(50 if low else 66)
-        self.portrait.setFixedHeight(min(133 if low else 215,round(width*.8)))
-        for b in self.tabs.values():b.setFixedHeight(44 if low else 61)
+        self.brand.setFixedHeight(36 if compact else 50 if low else 66)
+        self.portrait.setFixedHeight(78 if compact else min(133 if low else 215,round(width*.8)))
+        for b in self.tabs.values():b.setFixedHeight(36 if compact else 44 if low else 61)
         for b in (self.catalog_btn,self.toggle_btn,self.settings_btn,self.export_btn):
-            b.setFixedHeight(36 if low else 46)
+            b.setFixedHeight(28 if compact else 36 if low else 46)
             b.setStyleSheet("padding-left:6px;font-size:13px" if width<222 else "")
+        for b in self.footer_actions:
+            b.setStyleSheet("padding:2px 6px;font-size:13px" if compact else "")
         self.inspector.setFixedWidth(max(300,min(472,int(self.width()*.32))))
-        self.inspector.layout().setContentsMargins(*((12,10,12,10) if narrow or low else (22,18,22,14)))
-        self.inspector.layout().setSpacing(5 if low else 10)
+        self.inspector.layout().setContentsMargins(*((8,5,8,5) if compact else (12,10,12,10) if narrow or low else (22,18,22,14)))
+        self.inspector.layout().setSpacing(4 if compact else 5 if low else 10)
         margin=10 if narrow else 22
         self.west.setContentsMargins(margin,10 if low else 20,margin,10)
         self.west.setSpacing(6 if low else 12)
         self.search.setPlaceholderText("Поиск RU / EN" if narrow else "Поиск RU / EN   ·   Ctrl+F")
         self.stage.setFixedWidth(145 if narrow else 241)
+        if changed and self.pick:self.select(self.pick)
+        elif compact and self.pick:self.fit_inspector_names()
 
     def resizeEvent(self,event):
         self.resize_panels()
         QTimer.singleShot(0,self.update_header)
+        QTimer.singleShot(0,self.reveal_pick)
 
     def check_catalog(self,force=False):
         if self.catalog_busy:return
@@ -949,8 +976,11 @@ class Window(QWidget):
             self.map.set_rows(self.rows,row,s.goal.path in PRESETS or "duelist" in s.build.name.lower())
             with QSignalBlocker(self.tree_list):
                 self.tree_list.clear()
+                positions,_=node_positions(s.rows)
                 for r in self.rows:
-                    it=QListWidgetItem(QIcon(self.art.icon(r.entry)),SYMBOL[r.state]+(" ✎ " if r.automatic else "  ")+names(r.entry)[0]+"  ·  "+r.entry.context)
+                    n=positions.get(r.requirement)
+                    prefix=(f"№{n}  ·  " if n else "")+r.entry.context
+                    it=QListWidgetItem(QIcon(self.art.icon(r.entry)),SYMBOL[r.state]+(" ✎ " if r.automatic else "  ")+prefix+"  ·  "+names(r.entry)[0])
                     it.setForeground(QColor(COLORS[r.state]))
                     it.setToolTip(r.entry.title+"  ·  "+r.state)
                     self.tree_list.addItem(it)
@@ -1110,6 +1140,18 @@ class Window(QWidget):
         if not QDesktopServices.openUrl(QUrl(link)):
             QMessageBox.warning(self,"PoE2 Trade","Не удалось открыть браузер. Проверьте браузер по умолчанию в Windows.")
 
+    def details_overflow(self,minimum,maximum):
+        # Qt can round percentage-based table columns up by one pixel inside the document margin.
+        policy=Qt.ScrollBarPolicy
+        self.details.setHorizontalScrollBarPolicy(policy.ScrollBarAlwaysOff if maximum-minimum<=1 else policy.ScrollBarAsNeeded)
+
+    def fit_inspector_names(self):
+        margins=self.inspector.layout().contentsMargins()
+        available=(self.inspector.contentsRect().width()-margins.left()-margins.right()
+                   -self.picture.width()-self.description.spacing()-2)
+        for label,value in zip((self.subject,self.alt),self.full_names):
+            label.setText(label.fontMetrics().elidedText(value,Qt.TextElideMode.ElideRight,available))
+
     def select(self,row):
         if not row or self.pick is not row:self.expanded=False
         self.pick=row
@@ -1131,6 +1173,8 @@ class Window(QWidget):
         self.manage_slot.setText("Изменить надетую вещь…" if saved else "Указать надетую вещь…")
         if not row:
             self.subject.setText("Нет выбранной позиции")
+            self.subject.setToolTip("")
+            self.alt.setToolTip("")
             self.alt.clear()
             self.state.clear()
             self.provenance.clear()
@@ -1141,10 +1185,9 @@ class Window(QWidget):
         if self.kind==TREE:
             with QSignalBlocker(self.tree_list):
                 self.tree_list.setCurrentRow(self.rows.index(row))
-        icon_into(self.picture,self.art.icon(e),60)
+        icon_into(self.picture,self.art.icon(e),44 if self.compact else 60)
         title,sub=names(e)
         self.subject.setText(title)
-        self.subject.setToolTip(e.key)
         self.alt.setText(sub or (e.context if e.kind==TREE else "Поддержка" if e.parent else e.kind))
         self.state.setStyleSheet(f"color:{COLORS[row.state]};font-weight:600;font-size:14px;")
         have=s.actual.get(e.identity)
@@ -1155,6 +1198,10 @@ class Window(QWidget):
             rarity=row.rating.rarity if row.rating else ""
             equipped="  ·  ".join(dict.fromkeys(filter(None,[rarity,actual,have.item]))) if have else ""
             self.alt.setText("Надето   "+(equipped or "нет данных"))
+        self.full_names=(self.subject.text(),self.alt.text())
+        self.subject.setToolTip(self.subject.text()+"\n"+e.key)
+        self.alt.setToolTip(self.alt.text())
+        if self.compact:self.fit_inspector_names()
         match={NEED:"Не хватает",OK:"Совпадает",FIT:"Подходит",ABSENT:"Нет у персонажа",EARLY:f"Рано  ·  с уровня {e.start}",EXTRA:"Вне выбранного этапа",UNKNOWN:"Укажите надетую вещь" if e.kind==GEAR else "Проверьте источник персонажа",
                PLAN:"По плану"+(f" с уровня {e.start}" if e.start else ""),NEW:"Добавлено на этом этапе",REVISED:"Изменились требования"}[row.state]
         if e.kind==GEAR:
@@ -1261,6 +1308,7 @@ class Window(QWidget):
                 part("ПОДСКАЗКА",e.note)
         if e.kind==TREE:
             parts.append("<br>"+line_html(e.key,GRAY))
+        if self.compact:part("ИСТОЧНИКИ",self.provenance.text(),GRAY)
         self.details.setHtml("".join(parts))
         self.details.verticalScrollBar().setValue(0)
 
@@ -1514,6 +1562,11 @@ class Window(QWidget):
         update()
         d.exec()
 
+    def overlay_hint(self):
+        toggle="Показать или скрыть"+("   ·   Ctrl+Alt+F8" if self.hot.bound else " кнопкой (F8 занята)")
+        edit="Отметки через «Настройки»"+(" или Ctrl+Alt+F10" if self.edit_hot.bound else " (F10 занята)")
+        self.toggle_btn.setToolTip(toggle+"\n"+edit if not self.s.empty else "Сначала откройте билд")
+
     def overlay_options(self):
         if self.editor.isVisible():self.toggle_editor()
         d,box=self.dialog("Оверлей")
@@ -1521,7 +1574,9 @@ class Window(QWidget):
         shown=h.isVisible()
         if not shown:self.toggle()
         original=(h.options.copy(),h.pin,h.index,h.page)
-        box.addWidget(text("Предпросмотр уже на экране. Панель пропускает клики. Положение и размер меняются сразу.",13,GRAY,False,True))
+        preview=("Предпросмотр уже на экране. Панель пропускает клики. Положение и размер меняются сразу."
+                 if h.isVisible() else "Откройте билд для предпросмотра и отметок. Настройки можно сохранить заранее.")
+        box.addWidget(text(preview,13,GRAY,False,True))
         def line(title):
             l=layout(h=True,gap=10)
             box.addLayout(l)
@@ -1545,7 +1600,10 @@ class Window(QWidget):
             c.currentIndexChanged.connect(lambda i,k=key:option(k,i))
             l=line(title)
             l.addWidget(c,1)
-            if key=="section":l.addWidget(button("Далее",lambda:(h.advance(),self.pin_label())))
+            if key=="section":
+                advance=button("Далее",lambda:(h.advance(),self.pin_label()))
+                advance.setEnabled(not self.s.empty)
+                l.addWidget(advance)
             controls[key]=c
         for key,title in [("scale","Размер"),("opacity","Непрозрачность"),("x","По горизонтали"),("y","По вертикали")]:
             l=line(title)
@@ -1561,12 +1619,15 @@ class Window(QWidget):
         motion=QCheckBox("Анимации окон, переходов, дерева и оверлея")
         motion.setChecked(self.s.animations)
         box.addWidget(motion)
-        box.addWidget(text("Ctrl+Alt   /   F5 вид     F6 раздел     F7 далее     F8 скрыть",14,MINT,True,True))
-        edit=button("Отметить прогресс   ·   Ctrl+Alt+F10",lambda:(d.accept(),QTimer.singleShot(0,self.toggle_editor)))
+        keys={5:"вид",6:"раздел",7:"далее",8:"скрыть"}
+        active="     ".join(f"F{i} {label}" for i,label in keys.items() if i in h.available)
+        if active and not self.s.empty:box.addWidget(text("Ctrl+Alt   /   "+active,14,MINT,True,True))
+        suffix="   ·   Ctrl+Alt+F10" if self.edit_hot.bound and not self.s.empty else ""
+        edit=button("Отметить прогресс"+suffix,lambda:(d.accept(),QTimer.singleShot(0,self.toggle_editor)))
         edit.setEnabled(not self.s.empty)
         box.addWidget(edit)
         busy=[f"F{i}" for i in (5,6,7,8,10) if not self.s.empty and i not in h.available]
-        if busy:box.addWidget(text("Сочетания заняты • "+", ".join(busy),13,GOLD))
+        if busy:box.addWidget(text("Заняты сочетания Ctrl+Alt с "+", ".join(busy),13,GOLD,False,True))
         box.addWidget(text("«В оверлей» закрепляет выбранную цель. Следующая цель или смена раздела снимет закрепление. Прогресс считает подтверждённые совпадения.",13,GRAY,False,True))
         actions=layout(h=True)
         box.addLayout(actions)
@@ -2032,16 +2093,40 @@ class Window(QWidget):
         d.exec()
 
     def clear_actions(self):
+        self.undo_clock.stop()
+        self.operation_error=False
         self.pending_gear=None
         self.actions.hide()
         if self.equip_hot:
             self.equip_hot.close()
             self.equip_hot=None
 
+    def comparison_page(self,step):
+        if not self.pending_gear:return
+        card=self.find_card
+        card.page=max(1,min(card.page+step,card.details.pageCount())) if step else int(not card.page)
+        self.actions.show_page(card)
+        card.update()
+        self.hover_actions(self.actions.underMouse())
+
+    def update_undo_time(self):
+        if self.pending_gear and self.pending_gear.saved and not self.operation_error:
+            remaining=self.timeout.remainingTime()
+            self.actions.undo_time(max(1,(remaining+999)//1000) if remaining>=0 else None)
+
+    def result_timer(self,inside=False):
+        self.timeout.stop()
+        self.undo_clock.stop()
+        change=self.pending_gear
+        if change and (change.listing or self.operation_error):return
+        if not (change and (inside or (self.find_card.page and not change.saved))):
+            self.timeout.start(1000*self.s.find_seconds)
+        if change and change.saved:
+            self.update_undo_time()
+            if self.timeout.isActive():self.undo_clock.start()
+
     def hover_actions(self,inside):
-        if not self.pending_gear or not self.find_active or self.pending_gear.listing:return
-        if inside:self.timeout.stop()
-        else:self.timeout.start(1000*self.s.find_seconds)
+        if self.pending_gear and self.find_active:self.result_timer(inside)
 
     def choose_slot(self,slot):
         change=self.pending_gear
@@ -2084,6 +2169,15 @@ class Window(QWidget):
             self.draw_change(undone=not change.saved)
         self.popup(self.find_card,True)
 
+    def configure_actions(self,tone):
+        bound=bool(self.equip_hot and self.equip_hot.bound)
+        self.actions.configure(self.pending_gear,bound,tone,self.operation_error)
+        tip=""
+        if self.equip_hot:
+            key="Ctrl+Alt+Shift+F11" if self.pending_gear.saved else "Ctrl+Alt+F11"
+            tip=key+("   ·   доступно" if bound else "   ·   занято")
+        self.actions.save.setToolTip(tip)
+
     def draw_change(self,error="",undone=False):
         change=self.pending_gear
         s=self.s
@@ -2113,10 +2207,13 @@ class Window(QWidget):
             decision=Advice("В слоте нет записи","Если вещь уже надета, сохраните её для следующих сравнений.",
                             "neutral")
         self.actions.setFixedWidth(min(WIDTH,self.find_area().width()-24))
-        self.actions.configure(change,bool(self.equip_hot and self.equip_hot.bound))
+        self.operation_error=bool(error)
+        self.configure_actions(decision.tone)
         self.result_title.setText(decision.title)
         self.find_card.fill(Comparison(row,change.item,report,s.stage_label(s.stage),source,
                                       row.entry.source or s.build.source,before,decision,change.saved,change.listing),self.card_area())
+
+        self.actions.show_page(self.find_card)
 
     def card_area(self):
         area=self.find_area()
@@ -2213,8 +2310,8 @@ class Window(QWidget):
         panel.show()
         panel.raise_()
         panel.repaint()
-        if not (self.pending_gear and (self.pending_gear.listing or self.actions.underMouse())):
-            self.timeout.start(1000*self.s.find_seconds if finding else 11000)
+        if finding:self.result_timer(self.actions.underMouse())
+        else:self.timeout.start(11000)
 
     def explain_build(self):
         d,box=self.dialog("Разбор билда")
@@ -2267,8 +2364,10 @@ class Window(QWidget):
     def check_dialog(self):
         d,box=self.dialog("Проверить находку")
         d.setObjectName("findDialog")
-        box.addWidget(text("Наведите на находку в игре, нажмите Ctrl+C, затем кнопку проверки или Ctrl+Alt+F9. Повторное нажатие сразу заменяет результат.",14,WHITE,False,True))
-        box.addWidget(text("Для оружия выберите набор и руку на карточке. Ctrl+Alt+F11 записывает находку в выбранный слот трекера. В игре вы меняете вещи сами.",13,GRAY,False,True))
+        quick=bool(self.quick_hot and self.quick_hot.bound)
+        key=" или Ctrl+Alt+F9" if quick else ""
+        box.addWidget(text("Скопируйте вещь в игре через Ctrl+C. Нажмите кнопку проверки"+key+". Повторная проверка сразу заменяет результат.",14,WHITE,False,True))
+        box.addWidget(text("Выберите набор и руку на карточке. Запись меняет только трекер. Доступное сочетание указано на кнопке записи или отмены.",13,GRAY,False,True))
         heading=layout(h=True)
         box.addLayout(heading)
         heading.addWidget(text("Окно результата",15,GOLD,True),1)
@@ -2297,9 +2396,11 @@ class Window(QWidget):
             for panel in (self.toast,self.find_card):
                 if panel.isVisible():
                     self.appear(panel,self.s.find_opacity/100,animate=False)
-                    if panel is self.find_card:panel.fill(panel.content,self.card_area())
+                    if panel is self.find_card:
+                        panel.fill(panel.content,self.card_area())
+                        if self.pending_gear:self.actions.show_page(panel)
                     self.position_result(panel)
-            self.timeout.start(1000*self.s.find_seconds)
+            self.result_timer(self.actions.underMouse())
         heading.addWidget(button("Показать пример",preview,"flat"))
         monitors=combo(["Монитор оверлея",*(f"{i+1}  ·  {scr.name()}   {scr.size().width()} × {scr.size().height()}" for i,scr in enumerate(QApplication.screens()))])
         monitors.setCurrentIndex(self.s.find_screen+1 if self.s.find_screen+1<monitors.count() else 0)
@@ -2340,22 +2441,24 @@ class Window(QWidget):
         box.addWidget(text("На Trade выделите один лот от названия до цены и нажмите Ctrl+C. Сравнение лота не меняет экипировку.",13,GRAY,False,True))
         box.addWidget(button("Сравнить лот из буфера",lambda:(d.accept(),self.check_listing())))
         box.addWidget(button("Подключить расширение Trade…",self.extension_help,"flat"))
-        lot_shortcut=QCheckBox("Сравнивать лоты по Ctrl+Alt+Shift+F9")
+        def key_state(key):
+            return "выключено" if key is None else "доступно" if key.bound else "занято"
+        def lot_label():
+            return "Лоты   ·   Ctrl+Alt+Shift+F9   ·   "+key_state(self.lot_hot)
+        lot_shortcut=QCheckBox(lot_label())
         lot_shortcut.setChecked(self.s.lot_shortcut)
         def bind_lot(on):
             if self.lot_hot:self.lot_hot.close()
             self.lot_hot=Hotkey(self.check_listing,292,0x78,7) if on else None
             self.s.lot_shortcut=on
             self.trade_buttons(self.pick)
-            lot_shortcut.setText("Сравнивать лоты по Ctrl+Alt+Shift+F9"+("  ·  занято" if on and not self.lot_hot.bound else ""))
+            lot_shortcut.setText(lot_label())
             try:self.s.save()
             except OSError as exc:QMessageBox.warning(d,"Настройки не сохранены",str(exc))
-        if self.lot_hot and not self.lot_hot.bound:lot_shortcut.setText(lot_shortcut.text()+"  ·  занято")
         lot_shortcut.toggled.connect(bind_lot)
         box.addWidget(lot_shortcut)
-        active=self.quick_hot and self.quick_hot.bound
         def toggle_key():
-            if active:
+            if self.quick_hot:
                 self.quick_hot.close()
                 self.quick_hot=None
             else:
@@ -2364,9 +2467,15 @@ class Window(QWidget):
                     self.quick_hot=None
                     raise ValueError("Клавиша занята. Используйте кнопку проверки.")
             self.s.quick=bool(self.quick_hot)
+            self.find_label()
+            if self.pending_gear:
+                self.bind_equip_hot()
+                self.configure_actions(self.find_card.content.decision.tone)
+                self.update_undo_time()
             self.trade_buttons(self.pick)
             self.s.save()
-        box.addWidget(button(("Отключить" if active else "Включить")+" проверку по Ctrl+Alt+F9",lambda:self.execute(d,toggle_key)))
+        command="Отключить" if self.quick_hot else "Включить"
+        box.addWidget(button(command+" проверку   ·   Ctrl+Alt+F9   ·   "+key_state(self.quick_hot),lambda:self.execute(d,toggle_key)))
         box.addWidget(button("Указать вещь как надетую…",lambda:(d.accept(),self.copy_item()),"flat"))
         d.exec()
 
@@ -2425,10 +2534,10 @@ class Window(QWidget):
         for heading,body in [
             ("1    Выберите билд и акт","Смотрите навыки и их поддержки, вещи и дерево. «Что нового» показывает добавления и изменения по сравнению с предыдущим этапом. Для встроенной помощи нажмите «Подсказки в игре»."),
             ("2    Подключите уровень по желанию","Нажмите на портрет слева и введите имя героя. Журнал игры сообщает о повышении уровня, но не показывает надетые вещи, камни, взятые узлы и процент опыта."),
-            ("3    Найдите и сравните вещь","Двойной щелчок по цели открывает PoE2 Trade. В «Фильтрах» выберите лигу и свойства. Скопируйте находку через Ctrl+C и нажмите «Проверить находку» или Ctrl+Alt+F9. Когда наденете её в игре, нажмите «Сохранить как надетую»."),
+            ("3    Найдите и сравните вещь","Двойной щелчок по цели открывает PoE2 Trade. В «Фильтрах» выберите лигу и свойства. Скопируйте находку через Ctrl+C и нажмите «Проверить находку» или доступное сочетание на кнопке. Когда наденете её в игре, нажмите «Сохранить как надетую»."),
             ("4    Отмечайте прогресс","ПКМ по камню, вещи или узлу → «Есть» или «Нужно». Камни сохраняют статус в следующих актах при том же ранге и навыке. «Авто» снимает отметку с текущего этапа и дальше. Отметки вещей действуют на одном этапе."),
             ("5    Отметьте пассивки","Нажмите «Отмечать» и проведите по ветке с зажатой левой кнопкой. Начните с уже взятого узла, чтобы снять отметки. Стрелка отменяет одно действие. «Готово» возвращает просмотр. Узел сохранит отметку в следующих актах, пока остаётся в плане в том же наборе оружия."),
-            ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Ctrl+Alt и F8 показывают панель, F5 меняет вид, F6 переключает раздел, F7 листает цели. Ctrl+Alt+F10 открывает панель отметок и возвращает прежний вид. Настройки открываются слева под разделами."),
+            ("Дерево и оверлей","Колесо меняет масштаб, двойной щелчок возвращает обзор. «В оверлей» закрепляет цель. Кнопка «Оверлей» показывает и скрывает панель. В «Настройках» слева можно открыть «Отметить прогресс» и посмотреть доступные сочетания."),
             ("Изображения","Дерево и игровые изображения © Grinding Gear Games. Использованы открытый экспорт GGG и каталог ferris-filter. Неизвестные иконки отмечены вопросом. Приложение не связано с Grinding Gear Games.")]:
             box.addWidget(text(heading,14,MINT,True))
             box.addWidget(text(body,13,WHITE,False,True))

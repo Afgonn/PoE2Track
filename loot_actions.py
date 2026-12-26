@@ -114,6 +114,14 @@ class Action(QPushButton):
             p.scale(1-amount,1-amount)
             p.translate(-r.center())
         selected=self.primary or self.isChecked()
+        if not self.isEnabled():
+            p.setPen(QColor(RULE))
+            p.drawRect(r)
+            p.setFont(font(14,True))
+            p.setPen(QColor("#858886"))
+            p.drawText(r,Qt.AlignmentFlag.AlignCenter,self.text())
+            p.end()
+            return
         p.setPen(QPen(QColor(GOLD if self.hasFocus() or selected else EDGE),2 if self.hasFocus() else 1))
         p.setBrush(QColor(PRESS if self.isDown() else PRIMARY if self.primary else "#47331f" if self.isChecked() else BUTTON))
         p.drawRoundedRect(r,RADIUS,RADIUS)
@@ -155,6 +163,15 @@ class LootActions(QWidget):
         box=QVBoxLayout(self)
         box.setContentsMargins(PAD,GAP,PAD,PAD)
         box.setSpacing(GAP)
+        navigation=QHBoxLayout()
+        navigation.setSpacing(GAP)
+        self.more=Action("Подробнее")
+        self.previous=Action("Назад")
+        self.next_page=Action("Далее")
+        for b in (self.more,self.previous,self.next_page):
+            b.setFixedHeight(26)
+            navigation.addWidget(b,1)
+        box.addLayout(navigation)
         self.set_picker=QWidget()
         sets=QHBoxLayout(self.set_picker)
         sets.setContentsMargins(0,0,0,0)
@@ -184,11 +201,26 @@ class LootActions(QWidget):
         box.addLayout(row)
 
     def set_motion(self,enabled):
-        for b in (self.save,self.cancel,*self.tabs.values(),*self.set_tabs.values()):
+        for b in (self.more,self.previous,self.next_page,self.save,self.cancel,*self.tabs.values(),*self.set_tabs.values()):
             b.motion=enabled
             if not enabled:b.reset()
 
-    def configure(self,change,shortcut):
+    def show_page(self,card):
+        page=card.page
+        pages=card.details.pageCount()
+        self.more.setText(f"Сводка   ·   {page}/{pages}" if page else
+                          f"Подробнее   ·   скрыто строк: {card.hidden}" if card.hidden else "Подробнее и источники")
+        self.previous.setVisible(bool(page))
+        self.next_page.setVisible(bool(page))
+        self.previous.setEnabled(page>1)
+        self.next_page.setEnabled(page<pages)
+        self.layout().activate()
+
+    def undo_time(self,seconds):
+        state=f"{seconds} с" if seconds is not None else "пауза"
+        self.save.setText("Отменить замену  ·  "+state+self.shortcut)
+
+    def configure(self,change,shortcut,tone,failed):
         index=HAND_SETS.get(change.slot)
         show_sets=bool(index) and not change.saved
         self.set_picker.setVisible(show_sets)
@@ -228,15 +260,20 @@ class LootActions(QWidget):
         caption="Отменить замену" if change.saved else "Сохранить как надетую"
         if show_sets:caption="Записать  ·  "+SLOTS[change.slot][0]
         elif pick:caption="Записать в «"+SLOTS[change.slot][0]+"»"
+        if failed:caption="Повторить отмену" if change.saved else "Повторить запись"
+        elif not change.saved and tone=="worse" and not (show_sets or pick):
+            caption="Записать в трекер вручную"
         hint=("    Ctrl+Alt+Shift+F11" if change.saved else "    Ctrl+Alt+F11") if shortcut else ""
-        if self.save.fontMetrics().horizontalAdvance(caption+hint)>(self.width()-2*PAD-GAP)*.75-2*GAP:hint=""
-        self.save.primary=not change.saved
+        reserve="  ·  пауза" if change.saved and not failed else ""
+        if self.save.fontMetrics().horizontalAdvance(caption+reserve+hint)>(self.width()-2*PAD-GAP)*.75-2*GAP:hint=""
+        self.shortcut=hint
+        self.save.primary=bool(change.listing or failed or (not change.saved and tone in ("better","neutral")))
         self.save.setText(caption+hint)
         self.save.setAccessibleName(caption+" в трекере, "+SLOTS[change.slot][0]+hint)
         if change.listing:
             self.save.setText("Сравнить следующий лот")
             self.save.setAccessibleName("Сравнить следующий лот из буфера")
-        self.setFixedHeight(PAD+GAP+HEIGHT+(HEIGHT+GAP)*(int(pick)+int(show_sets)))
+        self.setFixedHeight(PAD+GAP+26+GAP+HEIGHT+(HEIGHT+GAP)*(int(pick)+int(show_sets)))
         self.layout().activate()
 
     def enterEvent(self,event):

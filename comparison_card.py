@@ -1,8 +1,8 @@
 """Click-through body of the loot comparison. The recommendation and the plan score are separate."""
 from dataclasses import dataclass
 import re
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPen
+from PySide6.QtCore import Qt, QRectF, QSizeF
+from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPen, QTextDocument, QAbstractTextDocumentLayout, QPalette
 from catalog import label
 from item_card import ItemCard, GOLD, GREEN, MUTED, WHITE, TINT
 from modifiers import russian, normalized_mod
@@ -51,9 +51,6 @@ class ComparisonCard(ItemCard):
         self.new=c.report.score if not row.outside else None
         w=min(WIDTH,area.width()-24)
         self.reason=" ".join(c.decision.reason.split())
-        if not c.saved and not c.listing and c.decision.tone=="better" and len(c.decision.changes)==1:
-            change=re.match(r"^↑\s*(\S+\s*→\s*\S+)\s+(.+)$",c.decision.changes[0])
-            if change:self.reason=change[2][:1].upper()+change[2][1:]+"  "+change[1]
         fm=QFontMetrics(font(14))
         height=fm.boundingRect(0,0,w-38,1000,Qt.TextFlag.TextWordWrap,self.reason).height()
         self.banner=64+max(fm.height(),height)
@@ -61,23 +58,17 @@ class ComparisonCard(ItemCard):
         if c.listing:
             stats,_,req=read_item_stats(c.candidate)
             before=read_item_stats(c.equipped)[0] if c.equipped else {}
-            self.lines=[]
             def value(k,values):
                 if k not in values:return "—"
                 suffix="%" if k in ("шанс крит. попадания","шанс блока") else ""
                 return "–".join(f"{n:g}" for n in values[k])+suffix
             for key in dict.fromkeys(ITEM_HEADERS.values()):
                 if key not in stats:continue
-                sign="·"
-                if key in before and before[key]!=stats[key]:
-                    sign="↑" if min(stats[key])>=max(before[key]) else "↓" if max(stats[key])<=min(before[key]) else "↕"
-                self.lines.append(f"{sign} {value(key,before)} → {value(key,stats)} {key}")
+                # Numeric headers are observations. Only Advice supplies a direction.
+                if any(line.endswith(" "+key) for line in self.lines):continue
+                self.lines.append(f"· {value(key,before)} → {value(key,stats)} {key}")
             self.requirements="   ".join(f"{caption} {req[k]}" for k,caption in (
                 ("level","Ур."),("str","Сил."),("dex","Ловк."),("int","Инт.")) if k in req)
-            # Keep losses outside the plan visible too, e.g. a resistance on the old item.
-            for line in c.decision.changes:
-                if line.startswith("↓") and not any(line.endswith(k) for k in ITEM_HEADERS.values()):
-                    self.lines.insert(0,line)
         self.goal_lines=[]
         previous={a.target:a for a in row.rating.affixes} if row.rating else {}
         if not row.outside and (not c.report.blocked or c.report.incomplete_plan):
@@ -113,15 +104,25 @@ class ComparisonCard(ItemCard):
         else:
             self.footers.append(("Надето   ·   " if c.saved else "Находка   ·   ")+str(c.source))
         if not row.outside:self.footers.append("Цель   ·   "+str(c.goal_source))
-        # Reserve the verdict, item names and provenance before optional details.
-        h=self.banner+122+len(self.footers)*16+20
-        # With both hand selectors on a short screen use the outer margins first.
-        limit=max(area.height()-36,min(h,area.height()-8))
-        if h>limit:
-            fm=QFontMetrics(font(14))
+        self.page=0
+        self.all_changes=self.lines[:]
+        self.all_goals=self.goal_lines[:]
+        self.goal_count=len(self.all_goals)
+        self.full_sources=self.footers[:]
+        # Prioritise the first change in the supplied order over wrapping and provenance.
+        limit=area.height()-8
+        self.change_header=True
+        first=51 if self.lines else 50 if self.goal_lines else 0
+        if self.banner+122+first+5>limit and self.lines:
+            self.change_header=False
+            first=25
+        if self.banner+122+first+5>limit:
             self.reason=fm.elidedText(self.reason,Qt.TextElideMode.ElideRight,w-38)
             self.banner=64+fm.height()
-            h=self.banner+122+len(self.footers)*16+20
+        h=self.banner+122
+        if h+first+20+16*len(self.footers)>limit:
+            self.footers=[]
+        h+=20+16*len(self.footers) if self.footers else 5
         # Both columns share a baseline even when only one name wraps.
         names=QFontMetrics(font(15,True))
         self.name_lines=[]
@@ -129,23 +130,49 @@ class ComparisonCard(ItemCard):
         for item in (c.equipped,c.candidate):
             name=_name(item) if item else "Вещь не указана"
             parts=[name]
-            if h+names.height()<=limit and names.horizontalAdvance(name)>available:
+            if h+first+names.height()<=limit and names.horizontalAdvance(name)>available:
                 split=max((i for i,ch in enumerate(name) if ch==" " and
                            names.horizontalAdvance(name[:i])<=available),default=0)
                 if split:parts=[name[:split],name[split+1:]]
             self.name_lines.append(parts)
         self.extra=names.height() if any(len(x)>1 for x in self.name_lines) else 0
         h+=self.extra
-        reserve=(28+22*min(len(self.goal_lines),5)) if c.listing and self.goal_lines else 0
-        self.lines=self.lines[:max(0,(limit-h-26-reserve)//25)]
-        if self.lines:h+=26+25*len(self.lines)
-        self.goal_count=len(self.goal_lines)
+        reserve=28+22*min(len(self.goal_lines),5) if c.listing and self.goal_lines else 0
+        header=26 if self.change_header else 0
+        space=max(first,limit-h-reserve)
+        self.lines=self.lines[:max(0,(space-header)//25)]
+        if self.lines:h+=header+25*len(self.lines)
         self.goal_lines=self.goal_lines[:max(0,min(8 if c.listing else 3 if self.lines else 5,(limit-h-28)//22))]
         if self.goal_lines:h+=28+22*len(self.goal_lines)
-        self.setAccessibleName(c.decision.title)
-        self.setAccessibleDescription(". ".join([self.reason,label(row.entry.key),self.title,*self.lines,*self.footers]))
+        self.hidden=len(self.all_changes)-len(self.lines)+self.goal_count-len(self.goal_lines)
         self.setFixedSize(w,min(h,limit))
+        if not hasattr(self,"details"):self.details=QTextDocument(self)
+        self.details.setDefaultFont(font(14))
+        self.details.setDocumentMargin(0)
+        self.details.setPageSize(QSizeF(w-2*PAD,self.height()-32))
+        self.details.setPlainText(self.full_text())
+        self.setAccessibleName(c.decision.title)
+        self.setAccessibleDescription(self.details.toPlainText())
         self.update()
+
+    def full_text(self):
+        c=self.content
+        lines=[c.decision.title,c.decision.reason,label(c.row.entry.key)+"  ·  "+c.stage]
+        for title,item,score in (("До замены" if c.saved else "Надето",c.equipped,self.old),
+                                 ("Теперь надето" if c.saved else "Лот" if c.listing else "Находка",c.candidate,self.new)):
+            if item:
+                value=f"{score}/100" if score is not None else "без оценки"
+                lines.append(f"{title}  ·  {_name(item)}  ·  {value}")
+        if self.all_changes:lines.extend(["","Изменения",*self.all_changes])
+        if self.all_goals:
+            lines+=["","Свойство  /  Надето  /  Лот  /  Цель" if c.listing else "Цели этапа  /  Значение"]
+            lines+=["  ·  ".join(row[:-1]) for row in self.all_goals]
+        lines+=["","Источники",*self.full_sources]
+        for heading,item in (("До замены" if c.saved else "Надето",c.equipped),
+                             ("Лот" if c.listing else "Теперь надето" if c.saved else "Находка",c.candidate),
+                             ("Цель",c.row.entry)):
+            if item and item.mods:lines+=["",heading+"  ·  "+_name(item),*item.mods]
+        return "\n".join(lines)
 
     def paintEvent(self,event):
         if not hasattr(self,"content"):return
@@ -168,6 +195,20 @@ class ComparisonCard(ItemCard):
         def rect(x,y,width,height,color):
             p.fillRect(QRectF(x,y,width,height),QColor(color))
         rect(0,0,w,h,BASE)
+        if self.page:
+            top=(self.page-1)*self.details.pageSize().height()
+            p.save()
+            p.translate(PAD,16-top)
+            context=QAbstractTextDocumentLayout.PaintContext()
+            context.palette.setColor(QPalette.ColorRole.Text,QColor(WHITE))
+            context.clip=QRectF(0,top,w-2*PAD,h-32)
+            p.setClipRect(context.clip)
+            self.details.documentLayout().draw(p,context)
+            p.restore()
+            p.setPen(QColor(RIM))
+            p.drawRect(0,0,w-1,h-1)
+            p.end()
+            return
         g=QLinearGradient(0,0,w,self.banner)
         g.setColorAt(0,QColor(self.bg))
         g.setColorAt(1,QColor("#191c1f"))
@@ -217,11 +258,12 @@ class ComparisonCard(ItemCard):
                 put(x+10,y+46+self.extra,width-20,24,hint,13,MUTED)
         put(mid-10,y+23+self.extra//2,20,30,"→",15,GOLD,True,center)
         y+=89+self.extra
-        if self.lines:
+        if self.lines and self.change_header:
             put(18,y,w-36,26,"Характеристики и потери" if c.listing else "Изменения" if c.saved else "При замене",13,GOLD,True)
             put(w-185,y,66,26,"Было" if c.saved else "Сейчас",12,MUTED,False,right)
             put(w-100,y,66,26,"Стало" if c.saved else "Станет",12,MUTED,False,right)
             y+=26
+        if self.lines:
             for i,line in enumerate(self.lines):
                 if i%2==0:rect(14,y,w-28,25,"#191d20")
                 match=re.match(r"^([↑↓↕·])\s*(\S+)\s*→\s*(\S+)\s+(.+)$",line)
@@ -255,7 +297,7 @@ class ComparisonCard(ItemCard):
                 put(18,y,w-138,22,line,14,color)
                 put(w-116,y,82,22,value,14,color,True,right)
                 y+=22
-        rect(PAD,y+7,w-2*PAD,1,RULE)
+        if self.footers:rect(PAD,y+7,w-2*PAD,1,RULE)
         for i,line in enumerate(self.footers):
             put(PAD,y+12+i*16,w-2*PAD,16,line,12,GOLD if c.listing and i==0 else MUTED)
         p.setPen(QPen(QColor(RIM),1))

@@ -104,6 +104,352 @@ def capture_finding(w,path):
     assert image.save(str(path))
 
 
+def check_mini(w,directory):
+    from companion import passive_effects
+    from visuals import font
+    from PySide6.QtGui import QFontMetrics
+    hud=w.hud
+    original=hud.options.copy()
+    rows=[r for r in w.s.rows if r.entry.kind==TREE and not r.outside]
+    hud.refresh(w.s)
+    hud.focus(next(r for r in rows if "урона снарядов" in passive_effects(r.entry)[0]))
+    target=hud.row.entry.identity
+    hud.reveal.reset()
+    for scale in (75,100,150):
+        for compact in (0,1):
+            hud.options.update(scale=scale,compact=compact)
+            hud.position()
+            assert hud.row.entry.identity==target and hud.pin==hud.row.requirement
+            assert hud.mini_effect()==passive_effects(hud.row.entry)[0]
+            assert hud.grab().save(str(directory/f"node-{scale}-{compact}.png"))
+    for stat in ("12% увеличение брони и уклонения","20% увеличение порога оглушения"):
+        hud.first_effect=stat
+        assert hud.mini_effect()==stat
+    hud.first_effect="20% увеличение порога оглушения при наличии дополнительных зарядов выносливости"
+    short=hud.mini_effect()
+    assert "…" in short and short.startswith("20%") and short.endswith("выносливости")
+    assert QFontMetrics(font(13)).horizontalAdvance(short)<=289
+    hud.options=original
+    hud.focus(None)
+
+
+def check_node_identity(w,app,directory):
+    from companion import passive_effects
+    w.switch(TREE)
+    w.weapon.setCurrentIndex(1)
+    w.tree_list.setCurrentRow(3)
+    target=w.rows[3]
+    assert w.map.pick is target and "№4" in w.tree_list.currentItem().text()
+    w.search.setText(target.entry.key)
+    assert w.pick.requirement==target.requirement and "№4" in w.tree_list.currentItem().text()
+    w.search.clear()
+    w.page_fx.clear()
+    w.map.camera.reset()
+    w.map.focus(w.pick)
+    app.processEvents()
+    assert w.grab().save(str(directory/"fourth-map.png"))
+    editor=w.editor
+    for panel in (editor,w.hud):panel.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.pin_card()
+    w.toggle_editor()
+    assert editor.items.currentRow()==3
+    for i in (2,3):
+        editor.items.setCurrentRow(i)
+        row=editor.rows[i]
+        assert row.requirement==w.rows[i].requirement
+        detail=editor.detail.toPlainText()
+        assert f"№{i+1}" in detail and row.entry.context in detail and passive_effects(row.entry)[0] in detail
+    assert editor.grab().save(str(directory/"fourth-node.png"))
+    before={r.entry.identity:r.override for r in editor.rows}
+    for status in (OK,None):
+        editor.buttons[status].click()
+        expected=dict(before)
+        expected[target.entry.identity]=status
+        assert {r.entry.identity:r.override for r in editor.rows}==expected
+        assert editor.rows[editor.items.currentRow()].requirement==target.requirement
+    w.toggle_editor()
+    w.toggle()
+    w.hud.focus(None)
+    w.weapon.setCurrentIndex(0)
+    w.switch(SKILL)
+
+
+def check_comparison_sizes(w,directory,scenario):
+    from dataclasses import replace
+    from unittest.mock import patch
+    from PySide6.QtCore import QRect
+    card,actions=w.find_card,w.actions
+    original=card.content
+    content=original
+    loss="↓  нет → -15%  сопротивление огню"
+    if scenario=="sword":
+        assert (card.old,card.new)==(48,54)
+        content=replace(original,candidate=replace(original.candidate,
+            display_name="Алый клинок мстительного возмездия древних воителей"))
+    if scenario=="trade":
+        advice=replace(original.decision,tone="caution",title="Проверьте потери",
+                       reason="Снижается сопротивление огню.",changes=(loss,*original.decision.changes))
+        content=replace(original,decision=advice)
+    for width,height in ((800,450),(1024,576),(1366,768),(1920,1080),(3440,1440)):
+        area=QRect(0,0,width,height)
+        with patch.object(w,"find_area",return_value=area):
+            card.fill(content,w.card_area())
+            actions.show_page(card)
+            w.position_result(card)
+            actions.layout().activate()
+            assert area.contains(card.geometry().united(actions.geometry()))
+            assert card.windowFlags()&Qt.WindowType.WindowTransparentForInput
+            assert not card.all_changes or card.lines
+            if scenario=="trade":assert card.lines[0]==loss and not w.equip_hot
+            if scenario=="sword":
+                assert actions.set_tabs[2].isChecked() and actions.tabs["Weapon2"].isChecked()
+                if width==800:assert card.hidden and str(card.hidden) in actions.more.text()
+            for b in actions.findChildren(QPushButton):
+                if b.isVisible():
+                    assert actions.rect().contains(b.geometry().translated(b.parentWidget().mapTo(actions,QPoint())))
+            capture_finding(w,directory/f"{scenario}-{width}.png")
+            actions.more.click()
+            assert card.page==1 and not w.timeout.isActive()
+            text=card.details.toPlainText()
+            assert all(line in text for line in [content.decision.reason,*card.all_changes,*card.full_sources])
+            assert all(row[0] in text for row in card.all_goals)
+            if scenario=="sword":assert content.candidate.display_name in text
+            for page in range(1,card.details.pageCount()+1):
+                assert card.page==page
+                if width==800:capture_finding(w,directory/f"{scenario}-details-{page}.png")
+                if actions.next_page.isEnabled():actions.next_page.click()
+            if card.page>1:
+                actions.previous.click()
+                assert card.page==card.details.pageCount()-1
+            actions.more.click()
+            assert not card.page
+            assert actions.more.width()>=actions.more.sizeHint().width()
+    for score in (0,None):
+        card.fill(replace(original,report=replace(original.report,score=score)),w.card_area())
+        w.position_result(card)
+        actions.show_page(card)
+        assert card.new==score and actions.more.width()>=actions.more.sizeHint().width()
+        if scenario=="sword":capture_finding(w,directory/f"score-{score}.png")
+    card.fill(original,w.card_area())
+    actions.show_page(card)
+    w.position_result(card)
+
+
+def check_retry(w,directory,better,lot):
+    from unittest.mock import patch
+    from PySide6.QtTest import QTest
+    s=w.s
+    a=w.actions
+    old=s.copies.copy()
+    w.show_result(better)
+    for saved in (False,True):
+        prior=s.copies.copy()
+        with patch.object(s,"save",side_effect=OSError("test")):
+            a.save.click()
+        assert s.copies==prior and w.pending_gear.saved==saved
+        assert w.operation_error and not w.timeout.isActive()
+        a.hover.emit(True)
+        a.hover.emit(False)
+        assert not w.timeout.isActive()
+        assert a.save.text().startswith("Повторить отмену" if saved else "Повторить запись")
+        capture_finding(w,directory/("undo-error.png" if saved else "save-error.png"))
+        QTest.qWait(10100)
+        assert a.isVisible() and s.copies==prior
+        a.save.click()
+        assert not w.operation_error and w.pending_gear.saved!=saved
+        if not saved:
+            a.hover.emit(True)
+            assert "пауза" in a.save.text() and not w.timeout.isActive()
+            capture_finding(w,directory/"undo-paused.png")
+            a.hover.emit(False)
+            assert w.timeout.interval()==s.find_seconds*1000 and w.timeout.isActive()
+            assert f"{s.find_seconds} с" in a.save.text()
+            capture_finding(w,directory/"undo-clock.png")
+    assert s.copies==old and w.result_title.text()=="Замена отменена"
+    capture_finding(w,directory/"undone.png")
+    for action in ("stage","set","hero","lot"):
+        w.show_result(better)
+        with patch.object(s,"save",side_effect=OSError("test")):a.save.click()
+        assert w.operation_error
+        if action=="stage":w.stage.setCurrentIndex(1)
+        elif action=="set":w.set_buttons[1].click()
+        elif action=="hero":
+            s.snapshot(DEMO)
+            w.refresh()
+        else:
+            w.show_result(lot,trade=True)
+            assert w.pending_gear.listing and not w.operation_error and not w.equip_hot
+            w.dismiss_result()
+        assert not w.pending_gear and not a.isVisible()
+        if action=="hero":
+            s.snapshot()
+            w.refresh()
+        if action=="set":w.set_buttons[0].click()
+        if action=="stage":w.stage.setCurrentIndex(0)
+    assert s.copies==old
+
+
+def dialog_labels(app,open_dialog,path,focus_save=False):
+    from PySide6.QtWidgets import QLabel,QAbstractButton
+    labels=[]
+    def capture():
+        dialog=app.activeModalWidget()
+        if not dialog:return
+        try:
+            if focus_save:
+                from PySide6.QtWidgets import QScrollArea
+                from PySide6.QtTest import QTest
+                save=next(b for b in dialog.findChildren(QPushButton) if b.text()=="Сохранить")
+                for _ in range(24):
+                    if dialog.focusWidget() is save:break
+                    QTest.keyClick(dialog.focusWidget() or dialog,Qt.Key.Key_Tab)
+                app.processEvents()
+                if dialog.focusWidget() is not save or save.visibleRegion().boundingRect()!=save.rect():return
+                if any(sc.horizontalScrollBar().maximum() for sc in dialog.findChildren(QScrollArea)):return
+                if not dialog.screen().availableGeometry().contains(dialog.geometry()):return
+            labels.extend(b.text() for b in dialog.findChildren(QLabel) if b.isVisible())
+            labels.extend(b.text() for b in dialog.findChildren(QAbstractButton) if b.isVisible())
+            if not dialog.grab().save(str(path)):labels.clear()
+        finally:dialog.reject()
+    QTimer.singleShot(100,capture)
+    open_dialog()
+    assert labels
+    return "\n".join(labels)
+
+
+def check_shortcuts(w,app,directory,better,lot):
+    import sys
+    from unittest.mock import patch
+    module=sys.modules[type(w).__module__]
+    class Registration:
+        def __init__(self,call,number=287,key=0x77,modifiers=3):
+            self.call=call
+            self.bound=number not in busy
+            self.key=key,modifiers
+        def close(self):self.bound=False
+
+    original=w.s.copies.copy()
+    with patch.object(module,"Hotkey",Registration):
+        for blocked in ((),(305,),(306,),(307,),(287,),(289,),(305,306,307,287,289)):
+            busy=set(blocked)
+            with patch.object(w,"hot",Registration(None)),patch.object(w,"edit_hot",Registration(None,289)):
+                w.overlay_hint()
+                captions=dialog_labels(app,w.overlay_options,directory/("overlay-"+("-".join(map(str,blocked)) or "free")+".png"))
+                assert not w.hud.isVisible()
+                for key,number,name in ((5,305,"вид"),(6,306,"раздел"),(7,307,"далее"),(8,287,"скрыть"),(10,289,"")):
+                    command=f"F{key} {name}" if name else "Ctrl+Alt+F10"
+                    assert (command in captions)==(number not in busy)
+                assert ("Ctrl+Alt+F8" in w.toggle_btn.toolTip())==(287 not in busy)
+                assert ("Ctrl+Alt+F10" in w.toggle_btn.toolTip())==(289 not in busy)
+                assert "Отметить прогресс" in captions
+        w.overlay_hint()
+        for state,blocked in (("off",()),("quick",(288,)),("trade",(292,)),("both",(288,292)),("free",())):
+            busy=set(blocked)
+            with patch.object(w,"quick_hot",None if state=="off" else Registration(None,288)), \
+                 patch.object(w,"lot_hot",None if state=="off" else Registration(None,292)), \
+                 patch.object(w.s,"lot_shortcut",state!="off"):
+                w.find_label()
+                labels=dialog_labels(app,w.check_dialog,directory/f"keys-{state}.png")
+                for number,key in ((288,"Ctrl+Alt+F9"),(292,"Ctrl+Alt+Shift+F9")):
+                    status="выключено" if state=="off" else "занято" if number in busy else "доступно"
+                    assert key+"   ·   "+status in labels
+                assert ("Ctrl+Alt+F9" in w.clip.text())==(state!="off" and 288 not in busy)
+                w.show_result(better)
+                assert bool(w.equip_hot)==(state!="off" and 288 not in busy)
+                w.dismiss_result()
+        with patch.object(w,"quick_hot",Registration(None,288)):
+            for blocked in ((),(290,),(291,),(290,291)):
+                busy=set(blocked)
+                w.show_result(better)
+                save=w.equip_hot
+                assert save.key==(0x7a,3) and ("Ctrl+Alt+F11" in w.actions.save.text())==(290 not in busy)
+                if save.bound:save.call()
+                else:w.actions.save.click()
+                undo=w.equip_hot
+                assert undo.key==(0x7a,7) and ("Ctrl+Alt+Shift+F11" in w.actions.save.text())==(291 not in busy)
+                save.call()
+                assert w.pending_gear.saved
+                if undo.bound:undo.call()
+                else:w.actions.save.click()
+                assert w.s.copies==original and not w.pending_gear.saved
+                w.show_result(lot,trade=True)
+                assert w.pending_gear.listing and not w.equip_hot and "F11" not in w.actions.save.text()
+                w.dismiss_result()
+    w.find_label()
+
+
+def check_window_sizes(w,app,directory):
+    from PySide6.QtCore import QRect
+    from PySide6.QtTest import QTest
+    from unittest.mock import patch
+
+    def inside(window,controls):
+        for widget in controls:
+            rect=QRect(widget.mapTo(window,QPoint()),widget.size())
+            assert widget.isVisible() and window.rect().contains(rect), (widget,rect,window.size())
+
+    motion=w.s.animations
+    w.set_motion(False)
+    w.switch(GEAR)
+    w.search.setText("Boots1")
+    w.status.setCurrentText(NEED)
+    w.search.setFocus(Qt.FocusReason.TabFocusReason)
+    target=w.pick
+    assert target.entry.key=="Boots1"
+    for width,height in ((915,456),(960,516),(995,640),(1366,768),(1440,900)):
+        w.resize(width,height)
+        QTest.qWait(60)
+        assert (w.width(),w.height())==(width,height)
+        assert w.pick is w.board.pick is target and w.search.text()=="Boots1"
+        assert w.status.currentText()==NEED and w.focusWidget() is w.search
+        assert w.scroll.horizontalScrollBar().maximum()==0
+        assert not w.details.horizontalScrollBar().isVisible()
+        assert w.state.height()>=w.state.heightForWidth(w.state.width())
+        inside(w,[w.rail,w.dashboard,w.stack,w.inspector,w.clip,w.search,w.status,w.settings_btn,*w.footer_actions])
+        inside(w.inspector,[w.side_heading,w.pin_btn,w.subject,w.alt,w.state,w.details,
+                            w.manage_slot,w.grade_help,w.drop_btn,*w.modes.values()])
+        assert w.grab().save(str(directory/f"window-{width}.png"))
+    w.search.clear()
+    w.status.setCurrentIndex(0)
+    w.board.pick=next(r for r in w.rows if r.entry.key=="Flask2")
+    w.select(w.board.pick)
+    w.resize(915,456)
+    QTest.qWait(80)
+    rect=next(rect for rect,row in w.board.hit if row is w.pick)
+    viewport=w.scroll.viewport()
+    assert viewport.rect().contains(rect.toAlignedRect().translated(w.board.mapTo(viewport,QPoint())))
+    assert w.grab().save(str(directory/"lower-slot.png"))
+    long_name="Сапоги неукротимой поступи последнего защитника древнего города"
+    with patch.object(target.entry,"unique",long_name):
+        w.board.pick=target
+        w.select(target)
+        w.reveal_pick()
+        app.processEvents()
+        assert w.subject.text().endswith("…") and long_name in w.subject.toolTip()
+        assert "ИСТОЧНИКИ" in w.details.toPlainText()
+        inside(w.inspector,[w.state,w.manage_slot,*w.modes.values()])
+        assert w.grab().save(str(directory/"long-ru.png"))
+        w.resize(995,640)
+        QTest.qWait(60)
+        assert w.subject.text()==long_name and w.provenance.isVisible()
+        inside(w.inspector,[w.state,w.manage_slot,*w.modes.values()])
+    w.resize(915,456)
+    for kind in (SKILL,TREE):
+        w.switch(kind)
+        QTest.qWait(60)
+        inside(w,[w.stack,w.inspector,w.tally,w.search,w.status])
+        inside(w.inspector,[w.state,w.details,*w.modes.values()])
+        assert w.grab().save(str(directory/("compact-tree.png" if kind==TREE else "compact-skills.png")))
+    w.toggle_editor()
+    app.processEvents()
+    assert w.hud.area().contains(w.editor.geometry())
+    inside(w.editor,[w.editor.items,w.editor.detail,*w.editor.buttons.values()])
+    assert w.editor.grab().save(str(directory/"compact-editor.png"))
+    w.toggle_editor()
+    dialog_labels(app,w.overlay_options,directory/"settings-save.png",focus_save=True)
+    w.set_motion(motion)
+
+
 def run(w,app):
     report={"builds":{}, "hotkey":w.hot.bound}
     directory=APP_DIR/"preview"
@@ -117,8 +463,16 @@ def run(w,app):
     assert s.guide and not s.demo
     assert s.empty and not s.rows and w.landing.isVisible() and not w.dashboard.isVisible()
     assert w.grab().save(str(directory/"start.png"))
+    w.resize(915,456)
+    app.processEvents()
+    assert w.landing.rect().contains(w.file_btn.mapTo(w.landing,w.file_btn.rect().bottomRight()))
+    assert w.landing.rect().contains(w.site_btn.mapTo(w.landing,w.site_btn.rect().bottomRight()))
+    assert w.grab().save(str(directory/"compact-start.png"))
+    w.resize(1240,805)
     w.toggle_editor()
     assert not w.editor.isVisible()
+    labels=dialog_labels(app,w.overlay_options,directory/"empty-settings.png")
+    assert "Откройте билд для предпросмотра" in labels and "Ctrl+Alt" not in labels
     from PySide6.QtWidgets import QFileDialog
     original=QFileDialog.getOpenFileName
     try:
@@ -165,6 +519,10 @@ def run(w,app):
         w.modes[status].click()
     w.stage.setCurrentIndex(2)
     app.processEvents()
+    check_mini(w,directory)
+    check_node_identity(w,app,directory)
+    report["node_identity"]=True
+    report["mini_effect"]=True
     assert s.inherited==2
     assert {r.entry.key:r.state for r in w.rows if r.automatic}=={"SkillGemBloodiedBlade":OK,"SupportGemMartialTempo":NEED}
     w.status.setCurrentText("Вручную")
@@ -308,6 +666,7 @@ def run(w,app):
     w.commit_change()
     assert s.copies["Boots1"]==saved_boots
     capture_finding(w,directory/"trade-preview.png")
+    check_comparison_sizes(w,directory,"trade")
     w.show_result(lot.replace("15%","5%"),trade=True)
     assert w.find_card.new<w.find_card.old and not w.pending_gear.saved
     w.actions.cancel.click()
@@ -360,6 +719,7 @@ def run(w,app):
     w.show_result(better)
     app.processEvents()
     assert "Стоит заменить" in w.result_body.text() and (w.find_card.old,w.find_card.new)==(93,100) and w.find_card.lines
+    assert w.actions.save.primary
     capture_finding(w,directory/"upgrade.png")
     old=s.copies["Boots1"]
     w.actions.save.click()
@@ -368,9 +728,15 @@ def run(w,app):
     w.actions.save.click()
     assert s.copies["Boots1"]==old
     report["quick_equip"]=True
+    check_retry(w,directory,better,lot)
+    check_shortcuts(w,app,directory,better,lot)
+    report["shortcut_states"]=True
+    report["retry"]=True
     s.current.level=12  # Reapply the synthetic level after rebuilding the snapshot.
     w.show_result(better.replace("+6% to Lightning Resistance","+30 to maximum Life"))
     assert "Оставьте надетую" in w.result_body.text()
+    assert not w.actions.save.primary and w.actions.save.isEnabled()
+    check_comparison_sizes(w,directory,"loss")
     assert s.copies["Boots1"].item=="Other boots"
     w.dismiss_result()
     report["compared_equipped"]=True
@@ -380,6 +746,8 @@ def run(w,app):
     app.processEvents()
     assert w.find_card.content.row.entry.key=="Ring2"
     capture_finding(w,directory/"rings.png")
+    assert w.find_card.content.decision.tone=="neutral" and w.actions.save.isEnabled()
+    check_comparison_sizes(w,directory,"ring")
     w.actions.save.click()
     assert "Ring2" in s.copies and "Ring1" not in s.copies
     w.actions.save.click()
@@ -415,6 +783,9 @@ def run(w,app):
     app.processEvents()
     assert w.find_card.content.equipped.display_name=="Мучимый укус"
     capture_finding(w,directory/"weapons.png")
+    assert w.find_card.content.decision.tone=="caution" and not pick.save.primary
+    check_comparison_sizes(w,directory,"sword")
+    report["comparison_sizes"]=True
     pick.tabs["Offhand2"].click()
     assert w.find_card.content.equipped.display_name=="Удар грома"
     pick.set_tabs[3].click()
@@ -567,6 +938,10 @@ def run(w,app):
     w.stage.setCurrentIndex(0)
     w.toggle()
     assert not w.hud_keys and not w.hud.isVisible()
+    check_window_sizes(w,app,directory)
+    report["window_sizes"]=True
+    report["qt_scale"]=w.devicePixelRatioF()
+    report["available"]=app.primaryScreen().availableGeometry().getRect()
     w.resize(995,640)
     app.processEvents()
     assert w.width()<=1000, w.width()

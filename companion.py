@@ -64,6 +64,24 @@ def level_progress(s,e):
 def plain_stat(value):
     return re.sub(r"\[(?:[^\]|]+\|)?([^\]]+)\]",r"\1",value)
 
+def passive_effects(entry):
+    node=NODES.get(HASH.get(entry.key),{})
+    stats=node.get("stats") or [entry.note or entry.key]
+    return [from_en(x) or russian(x) for x in map(plain_stat,stats)]
+
+
+def node_positions(rows):
+    # Number each weapon set in plan order, before applying search or status filters.
+    counts={}
+    positions={}
+    for row in rows:
+        if row.entry.kind!=TREE or row.outside:continue
+        group=row.entry.weapon
+        counts[group]=counts.get(group,0)+1
+        positions[row.requirement]=counts[group]
+    return positions,counts
+
+
 def short_source(source):
     if not source:return "не проверено"
     return source.name.replace("Скриншот • клавиша","Скриншот").replace("Скриншот • импорт","Импорт")+"  "+source.time
@@ -152,6 +170,7 @@ class Hud(QWidget):
 
     def content(self):
         self.lines=[]
+        self.first_effect=""
         self.bullets=[]
         self.related=[]
         self.pages=1
@@ -174,9 +193,9 @@ class Hud(QWidget):
                 hits=[a.met for a in goals]
                 limit=340
             else:
-                node=NODES.get(HASH.get(e.key),{})
-                lines=[from_en(x) or russian(x) for x in map(plain_stat,node.get("stats",[]) or [e.note or e.key])]
+                lines=passive_effects(e)
                 limit=205
+            self.first_effect=next((x for x in lines if x.strip()),"")
             fm=QFontMetrics(font(14))
             for idx,line in enumerate(lines):
                 if e.kind==GEAR and line.strip():
@@ -194,6 +213,10 @@ class Hud(QWidget):
             self.lines=self.lines[self.page*5:self.page*5+5]
             self.bullets=self.bullets[self.page*5:self.page*5+5]
             self.body_height=max(105 if e.kind==TREE else 0,len(self.lines)*21)
+
+    def mini_effect(self):
+        # The full map uses a narrower column. Keep both the value and the qualifier.
+        return QFontMetrics(font(13)).elidedText(self.first_effect,Qt.TextElideMode.ElideMiddle,289)
 
     def position(self):
         opts=self.options
@@ -299,21 +322,22 @@ class Hud(QWidget):
             write(p,82,y+20,289,26,title(r),WHITE,18,True)
             detail=caption(r)
             if e.kind==GEAR:
-                detail=self.lines[0] if mini and self.lines else level_progress(s,e)
+                detail=self.mini_effect() if mini and self.first_effect else level_progress(s,e)
                 if not mini and r.rating and r.rating.score is not None:
                     detail=f"{r.rating.score}/100   ·   {r.rating.verdict}"
                 elif not mini and r.state!=EARLY and r.rating and any(a.weight==4 for a in r.rating.affixes):
                     detail="◆  Главное для этого слота"
                 elif e.unique:detail="Проверьте особый эффект"
             elif e.kind==TREE:
-                detail=plain_stat(self.lines[0]) if self.lines else e.context
+                detail=self.mini_effect() if self.first_effect else e.context
             elif not e.parent and self.related:
                 supports=[v for v in s.rows if v.entry.parent==e.key and not v.outside]
                 detail=f"Поддержки   {sum(v.state==OK for v in supports)} из {len(supports)}" if any(v.origin for v in supports) else f"Поддержки по плану   ·   {len(supports)}"
                 if mini:detail=next((names(v.entry)[0] for v in supports if v.state not in (EARLY,OK)),detail)
             if not mini and e.kind==TREE:
-                branch=[v for v in s.rows if v.entry.kind==TREE and not v.outside and v.entry.weapon==e.weapon]
-                detail=f"Узел {branch.index(r)+1} из {len(branch)}  ·  центр схемы" if r in branch else "Центр схемы"
+                positions,counts=node_positions(s.rows)
+                n=positions.get(r.requirement)
+                detail=f"Узел {n} из {counts[e.weapon]}  ·  центр схемы" if n else "Центр схемы"
             write(p,82,y+46,289,19,detail,GOLD,13)
             if not mini:
                 y+=78
